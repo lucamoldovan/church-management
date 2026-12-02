@@ -125,7 +125,7 @@ export function MusicPrepPage({ role }: { role: string }) {
     const planKey = pcoTargetKey(selectedSong);
     if (planKey) setTargetKey(planKey);
     else if (selectedAsset?.originalKey) setTargetKey(selectedAsset.originalKey);
-  }, [songId, assetId, workspace]);
+  }, [songId, assetId, workspace, selectedAsset?.originalKey, selectedSong?.songKey, selectedSong?.songKeyMinor]);
 
   const runAction = async (label: string, action: () => Promise<unknown>, success: string) => {
     setBusy(label); setError(""); setNotice("");
