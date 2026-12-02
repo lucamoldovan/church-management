@@ -1547,3 +1547,53 @@ test("Music Prep pairing issues a one-time credential and authenticates the loca
     await app.close();
   }
 });
+
+
+test("Planning Center sync rejects a concurrent second sync request", async () => {
+  const previousAppId = process.env.PLANNING_CENTER_APP_ID;
+  const previousSecret = process.env.PLANNING_CENTER_SECRET;
+  const originalFetch = globalThis.fetch;
+  process.env.PLANNING_CENTER_APP_ID = "test-app-id";
+  process.env.PLANNING_CENTER_SECRET = "test-app-secret";
+  let releaseFetch!: () => void;
+  let markStarted!: () => void;
+  const fetchGate = new Promise<void>((resolve) => { releaseFetch = resolve; });
+  const firstFetchStarted = new Promise<void>((resolve) => { markStarted = resolve; });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/people/v2/people?")) {
+      markStarted();
+      await fetchGate;
+      return new Response(JSON.stringify({ data: [], links: {} }), { status: 200 });
+    }
+    if (url.includes("/services/v2/service_types?")) {
+      return new Response(JSON.stringify({ data: [], links: {} }), { status: 200 });
+    }
+    throw new Error("Unexpected mocked Planning Center request: " + url);
+  }) as typeof fetch;
+
+  const app = createTestApp();
+  try {
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/setup",
+      payload: { setupKey: "test-setup-key", username: "admin", password: "a-very-long-test-password" },
+    });
+    const headers = { cookie: String(setup.headers["set-cookie"]).split(";")[0] };
+    const firstRequest = app.inject({ method: "POST", url: "/api/v1/integrations/planning-center/sync", headers });
+    await firstFetchStarted;
+    const secondResponse = await app.inject({ method: "POST", url: "/api/v1/integrations/planning-center/sync", headers });
+    assert.equal(secondResponse.statusCode, 409);
+    releaseFetch();
+    const firstResponse = await firstRequest;
+    assert.equal(firstResponse.statusCode, 200);
+  } finally {
+    releaseFetch();
+    await app.close();
+    globalThis.fetch = originalFetch;
+    if (previousAppId === undefined) delete process.env.PLANNING_CENTER_APP_ID;
+    else process.env.PLANNING_CENTER_APP_ID = previousAppId;
+    if (previousSecret === undefined) delete process.env.PLANNING_CENTER_SECRET;
+    else process.env.PLANNING_CENTER_SECRET = previousSecret;
+  }
+});
