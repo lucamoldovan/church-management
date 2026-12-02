@@ -9,6 +9,7 @@ A staff-only church operations and media platform. The dashboard, API, database 
 - **Database:** SQLite via better-sqlite3. Stored locally with restrictive filesystem permissions.
 - **NDI screens:** Native Linux receiver based on the existing Veyra NDI receiver engine and control-plane protocol.
 - **ProPresenter:** Server-side live status plus allowlisted Previous cue, Next cue and Clear slide controls for administrator/production staff.
+- **Music Prep:** A same-origin dashboard workflow with a local Python agent on the ProPresenter Mac mini. The server manages jobs and previews; original masters and MP3 replacement stay local to the Mac. See [docs/music-prep.md](docs/music-prep.md).
 - **Planning Center:** Current source of truth for people, team memberships, service plans and scheduled assignments. Casa Painii keeps a local read-only working copy; replacing Planning Center is not part of the current phase.
 
 There are no Cloudflare Workers, D1, R2, OpenNext, Supabase or hosted application dependencies in this branch. External connections are limited to integrations explicitly configured by the church: Planning Center, ProPresenter on the production LAN, and the optional Shure SLX-D receiver monitor.
