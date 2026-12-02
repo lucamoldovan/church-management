@@ -226,7 +226,7 @@ export function MusicPrepPage({ role }: { role: string }) {
             <select value={keyDrafts[asset.id] ?? asset.originalKey ?? "C Major"} onChange={(event) => setKeyDrafts((current) => ({ ...current, [asset.id]: event.target.value }))}>
               {MUSIC_KEYS.map((key) => <option key={key}>{key}</option>)}
             </select>
-            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, keyDrafts[asset.id] ?? "C Major"), "Original key confirmed.")}>Confirm key</button>
+            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, keyDrafts[asset.id] ?? "C Major"), "Original key confirmed.")}>Confirm key</button>
           </div>}
         </div>
       </article>)}
