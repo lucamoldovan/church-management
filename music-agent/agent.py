@@ -146,6 +146,12 @@ def scan_assets(config: dict[str, Any]) -> list[dict[str, Any]]:
             key = asset_id(path)
             known[key] = str(path.resolve())
             master, manifest = master_status(path)
+            integrity_ok = True
+            if master.exists():
+                try:
+                    integrity_ok = bool(manifest) and sha256_file(path) == expected_asset_hash(manifest)
+                except (OSError, ValueError, KeyError):
+                    integrity_ok = False
             discovered.append({
                 "agentAssetId": key,
                 "displayName": path.name,
@@ -155,6 +161,7 @@ def scan_assets(config: dict[str, Any]) -> list[dict[str, Any]]:
                 "sampleRate": int(info.samplerate),
                 "channels": int(info.channels),
                 "masterReady": bool(manifest),
+                "assetIntegrityOk": integrity_ok,
             })
         except (OSError, RuntimeError, ValueError):
             continue
