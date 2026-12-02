@@ -16,6 +16,7 @@ interface BuildAppOptions {
   setupKey?: string;
   pairingSecretPath?: string;
   pairingSecret?: string;
+  musicPairingSecret?: string;
   mediaDirectory?: string;
   dashboardDirectory?: string;
   https?: { key: Buffer; cert: Buffer; minVersion: "TLSv1.2" };
@@ -152,6 +153,31 @@ function ensurePrivateDirectory(path: string): void {
   chmodSync(absolutePath, 0o700);
 }
 
+function readMusicPairingSecret(options: BuildAppOptions): Buffer {
+  if (options.musicPairingSecret) {
+    const secret = Buffer.from(options.musicPairingSecret, "utf8");
+    if (secret.length < 32) throw new Error("Casa Painii Music Prep pairing secret must be at least 32 bytes");
+    return secret;
+  }
+
+  const databasePath = resolve(process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite");
+  const secretPath = resolve(process.env.MUSIC_PAIRING_SECRET_PATH ?? join(dirname(databasePath), "music-pairing-secret"));
+  mkdirSync(dirname(secretPath), { recursive: true, mode: 0o700 });
+
+  if (existsSync(secretPath)) {
+    const fileInfo = lstatSync(secretPath);
+    if (!fileInfo.isFile() || fileInfo.isSymbolicLink()) throw new Error("Casa Painii Music Prep pairing secret path must be a regular file");
+    chmodSync(secretPath, 0o600);
+    const value = readFileSync(secretPath, "utf8").trim();
+    if (!/^[a-f0-9]{64}$/i.test(value)) throw new Error("Casa Painii Music Prep pairing secret file is invalid; restore it from backup or remove it to rotate pairing verification");
+    return Buffer.from(value, "hex");
+  }
+
+  const secret = randomBytes(32);
+  writeFileSync(secretPath, secret.toString("hex") + "\n", { mode: 0o600, flag: "wx" });
+  return secret;
+}
+
 function hashPairingCode(code: string, secret: Buffer): string {
   return createHmac("sha256", secret).update(code).digest("hex");
 }
@@ -204,9 +230,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const database = openDatabase(options.databasePath);
   let setup: ReturnType<typeof readSetupKey>;
   let pairingSecret: Buffer;
+  let musicPairingSecret: Buffer;
   try {
     setup = readSetupKey(database, options);
     pairingSecret = readPairingSecret(options);
+    musicPairingSecret = readMusicPairingSecret(options);
   } catch (error) {
     database.close();
     throw error;
@@ -1168,7 +1196,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   registerMusicPrepRoutes(app, {
     database,
-    pairingSecret,
+    pairingSecret: musicPairingSecret,
     hashToken: hashSessionToken,
     requireOperator,
     requireAdmin,
