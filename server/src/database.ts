@@ -11,7 +11,7 @@ export function openDatabase(
   options: { allowEmptyDatabase?: boolean } = {},
 ): VeyraDatabase {
   const production = process.env.NODE_ENV === "production";
-  const allowEmptyDatabase = options.allowEmptyDatabase ?? (!production || process.env.VEYRA_ALLOW_EMPTY_DATABASE === "true");
+  const allowEmptyDatabase = options.allowEmptyDatabase ?? (!production || databasePath === ":memory:" || process.env.VEYRA_ALLOW_EMPTY_DATABASE === "true");
   if (production && !allowEmptyDatabase && !process.env.VEYRA_DATABASE_PATH?.trim()) {
     throw new Error("VEYRA_DATABASE_PATH must explicitly point to the existing production database; refusing to create a new database.");
   }
