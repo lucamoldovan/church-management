@@ -88,7 +88,10 @@ export function ChurchPage({ page, role, operatorId }: { page: ChurchPageId; rol
       return;
     }
     let active = true;
+    let workspaceRequestInFlight = false;
     const loadWorkspace = async () => {
+      if (workspaceRequestInFlight) return;
+      workspaceRequestInFlight = true;
       try {
         const [data, live] = await Promise.all([
           getChurchServiceWorkspace(selectedServiceId),
@@ -99,6 +102,8 @@ export function ChurchPage({ page, role, operatorId }: { page: ChurchPageId; rol
         setPropresenter(live);
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : "Could not load the service workspace.");
+      } finally {
+        workspaceRequestInFlight = false;
       }
     };
     void loadWorkspace();
