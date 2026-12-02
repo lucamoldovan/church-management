@@ -168,6 +168,9 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
       .get(request.params.assetId, new Date(Date.now() - 120_000).toISOString()) as { id: string; masterReady: number } | undefined;
     if (!asset) return reply.code(404).send({ error: "Registered music asset not found." });
     if (asset.masterReady) return reply.code(409).send({ error: "This asset already has a protected original master." });
+    if (db.prepare("SELECT id FROM music_jobs WHERE asset_id = ? AND status NOT IN ('completed','failed','cancelled')").get(asset.id)) {
+      return reply.code(409).send({ error: "A Music Prep job is already active for this asset." });
+    }
     const now = new Date().toISOString(), id = randomUUID();
     db.prepare("INSERT INTO music_jobs (id, asset_id, action, status, created_by, created_at, updated_at) VALUES (?, ?, 'protect_master', 'queued', ?, ?, ?)")
       .run(id, asset.id, operator.id, now, now);
@@ -195,6 +198,9 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     if (!asset.originalKey || asset.keyConfirmed !== 1) return reply.code(409).send({ error: "Confirm the original key for this asset before transposing." });
     const device = db.prepare("SELECT id, last_seen_at AS lastSeenAt FROM music_devices WHERE id = ? AND revoked_at IS NULL").get(asset.deviceId) as { id: string; lastSeenAt: string | null } | undefined;
     if (!device || !device.lastSeenAt || Date.now() - Date.parse(device.lastSeenAt) > 45_000) return reply.code(409).send({ error: "The Mac mini agent is offline." });
+    if (db.prepare("SELECT id FROM music_jobs WHERE asset_id = ? AND status NOT IN ('completed','failed','cancelled')").get(asset.id)) {
+      return reply.code(409).send({ error: "A Music Prep job is already active for this asset." });
+    }
     const semitones = shiftBetween(asset.originalKey, body.targetKey);
     const now = new Date().toISOString(), id = randomUUID();
     db.prepare("INSERT INTO music_jobs (id, service_id, service_item_id, asset_id, action, status, source_key, target_key, semitones, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'transpose', 'queued', ?, ?, ?, ?, ?, ?)")
