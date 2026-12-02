@@ -93,3 +93,25 @@ jobs:
               receiver/systemd/church-receiver.service > /tmp/systemd-check/veyra.service
           systemd-analyze verify /tmp/systemd-check/church-operations.service
           systemd-analyze verify /tmp/systemd-check/veyra.service
+
+  music-agent-validation:
+    name: Python Music Prep agent validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: music-agent/requirements.txt
+      - name: Check Python and shell syntax
+        run: |
+          python -m py_compile music-agent/agent.py music-agent/audio_engine.py
+          bash -n music-agent/bootstrap.sh
+          bash -n music-agent/install-launch-agent.sh
+      - name: Install audio engine dependencies
+        run: python -m pip install -r music-agent/requirements.txt
+      - name: Import the local agent and audio engine
+        env:
+          PYTHONPATH: music-agent
+        run: python -c "import agent, audio_engine; print('Music Prep agent import passed')"
