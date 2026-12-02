@@ -150,8 +150,8 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     if (!options.requireProductionOperator(request, reply)) return;
     const key = request.body?.originalKey;
     if (typeof key !== "string" || !KEYS.has(key)) return reply.code(400).send({ error: "Choose a supported musical key." });
-    const result = db.prepare("UPDATE music_assets SET original_key = ?, key_confirmed = 1, updated_at = ? WHERE id = ? AND registered = 1")
-      .run(key, new Date().toISOString(), request.params.assetId);
+    const result = db.prepare("UPDATE music_assets SET original_key = ?, key_confirmed = 1, updated_at = ? WHERE id = ? AND registered = 1 AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)")
+      .run(key, new Date().toISOString(), request.params.assetId, new Date(Date.now() - 120_000).toISOString());
     if (!result.changes) return reply.code(404).send({ error: "Registered music asset not found." });
     return { saved: true, originalKey: key, keyConfirmed: true };
   });
