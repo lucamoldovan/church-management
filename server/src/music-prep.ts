@@ -119,13 +119,18 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
         const row = raw as Record<string, unknown>;
         const assetId = typeof row.agentAssetId === "string" ? row.agentAssetId : "";
         const name = cleanText(row.displayName, 180);
-        if (!/^[a-f0-9]{20}$/i.test(assetId) || !name || !isHash(row.fileSha256) ||
-            !Number.isSafeInteger(row.sizeBytes) || Number(row.sizeBytes) < 1 || Number(row.sizeBytes) > 2_000_000_000 ||
-            typeof row.durationSeconds !== "number" || !Number.isFinite(row.durationSeconds) || row.durationSeconds <= 0 || row.durationSeconds > 3600 ||
-            !Number.isInteger(row.sampleRate) || Number(row.sampleRate) < 8000 || ![1, 2].includes(Number(row.channels))) continue;
+        const fileSha = row.fileSha256;
+        const sizeBytes = typeof row.sizeBytes === "number" ? row.sizeBytes : Number.NaN;
+        const durationSeconds = typeof row.durationSeconds === "number" ? row.durationSeconds : Number.NaN;
+        const sampleRate = typeof row.sampleRate === "number" ? row.sampleRate : Number.NaN;
+        const channels = typeof row.channels === "number" ? row.channels : Number.NaN;
+        if (!/^[a-f0-9]{20}$/i.test(assetId) || !name || !isHash(fileSha) ||
+            !Number.isSafeInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > 2_000_000_000 ||
+            !Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 3600 ||
+            !Number.isInteger(sampleRate) || sampleRate < 8000 || ![1, 2].includes(channels)) continue;
         const existing = db.prepare("SELECT id FROM music_assets WHERE device_id = ? AND agent_asset_id = ?")
           .get(device.id, assetId) as { id: string } | undefined;
-        upsert.run(existing?.id ?? randomUUID(), device.id, assetId, name, row.fileSha256, row.sizeBytes, row.durationSeconds, row.sampleRate, row.channels, row.masterReady === true ? 1 : 0, now, now, now);
+        upsert.run(existing?.id ?? randomUUID(), device.id, assetId, name, fileSha, sizeBytes, durationSeconds, sampleRate, channels, row.masterReady === true ? 1 : 0, now, now, now);
       }
     });
     sync();
