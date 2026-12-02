@@ -489,3 +489,7 @@ export function approveMusicTransposeJob(jobId: string): Promise<{ approved: boo
 export function revokeMusicAgent(deviceId: string): Promise<{ revoked: boolean }> {
   return request(`/api/v1/music-prep/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST" });
 }
+
+export function cancelMusicJob(jobId: string): Promise<{ cancelled: boolean; status: string }> {
+  return request(`/api/v1/music-prep/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+}
