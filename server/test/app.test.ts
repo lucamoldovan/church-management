@@ -13,6 +13,7 @@ function createTestApp(databasePath = ":memory:") {
     databasePath,
     setupKey: "test-setup-key",
     pairingSecret: "test-pairing-secret-with-at-least-32-bytes",
+    musicPairingSecret: "test-music-pairing-secret-with-at-least-32-bytes",
   });
 }
 
