@@ -43,7 +43,7 @@ function previewRoot(path: string): string {
 
 export function registerMusicPrepRoutes(app: FastifyInstance, options: Options): void {
   const db = options.database;
-  const previewDirectory = options.previewDirectory ?? process.env.MUSIC_PREVIEW_DIRECTORY ?? "data/music-previews";
+  const previewDirectory = options.previewDirectory ?? process.env.MUSIC_PREVIEW_DIRECTORY ?? join(dirname(resolve(process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite")), "music-previews");
   const codeHash = (code: string) => createHmac("sha256", options.pairingSecret).update(code).digest("hex");
   const authenticate = (request: FastifyRequest, reply: FastifyReply): { id: string } | null => {
     const header = request.headers.authorization ?? "";
