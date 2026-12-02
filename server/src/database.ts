@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 
 export type VeyraDatabase = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 10;
+const CURRENT_SCHEMA_VERSION = 11;
 
 export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite"): VeyraDatabase {
   const resolvedPath = databasePath === ":memory:" ? databasePath : resolve(databasePath);
@@ -362,6 +362,23 @@ export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "
       // Older syncs stored whole Planning Center person payloads. Retain only names and IDs.
       database.exec("UPDATE service_people SET photo_url = NULL, raw_json = '{}'");
       database.pragma("user_version = 10");
+    }
+
+    if (currentVersion < 11) {
+      database.exec(
+        "CREATE TABLE IF NOT EXISTS music_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL DEFAULT 'macOS', agent_version TEXT NOT NULL DEFAULT 'unknown', last_seen_at TEXT, last_ip TEXT, created_at TEXT NOT NULL, revoked_at TEXT);\n" +
+        "CREATE INDEX IF NOT EXISTS music_devices_last_seen_idx ON music_devices(last_seen_at);\n" +
+        "CREATE TABLE IF NOT EXISTS music_pairing_codes (id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL REFERENCES operators(id) ON DELETE CASCADE, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL);\n" +
+        "CREATE INDEX IF NOT EXISTS music_pairing_codes_expiry_idx ON music_pairing_codes(expires_at);\n" +
+        "CREATE TABLE IF NOT EXISTS music_assets (id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES music_devices(id) ON DELETE CASCADE, agent_asset_id TEXT NOT NULL, display_name TEXT NOT NULL, file_sha256 TEXT NOT NULL, size_bytes INTEGER NOT NULL CHECK(size_bytes > 0), duration_seconds REAL NOT NULL, sample_rate INTEGER NOT NULL, channels INTEGER NOT NULL CHECK(channels IN (1,2)), master_ready INTEGER NOT NULL DEFAULT 0, original_key TEXT, key_confirmed INTEGER NOT NULL DEFAULT 0, registered INTEGER NOT NULL DEFAULT 0, last_seen_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(device_id, agent_asset_id));\n" +
+        "CREATE INDEX IF NOT EXISTS music_assets_device_idx ON music_assets(device_id, registered);\n" +
+        "CREATE TABLE IF NOT EXISTS music_jobs (id TEXT PRIMARY KEY, service_id TEXT REFERENCES church_services(id) ON DELETE SET NULL, service_item_id TEXT REFERENCES church_service_items(id) ON DELETE SET NULL, asset_id TEXT NOT NULL REFERENCES music_assets(id) ON DELETE RESTRICT, action TEXT NOT NULL CHECK(action IN ('protect_master','transpose')), status TEXT NOT NULL CHECK(status IN ('queued','processing_master','processing_preview','preview_ready','approved','processing_replace','completed','failed','cancelled')), source_key TEXT, target_key TEXT, semitones INTEGER, created_by TEXT REFERENCES operators(id) ON DELETE SET NULL, claimed_by TEXT REFERENCES music_devices(id) ON DELETE SET NULL, claimed_at TEXT, preview_storage_key TEXT, preview_sha256 TEXT, preview_size_bytes INTEGER, output_sha256 TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT);\n" +
+        "CREATE INDEX IF NOT EXISTS music_jobs_queue_idx ON music_jobs(status, created_at);\n" +
+        "CREATE INDEX IF NOT EXISTS music_jobs_asset_idx ON music_jobs(asset_id, created_at DESC);\n" +
+        "CREATE TABLE IF NOT EXISTS music_job_events (id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES music_jobs(id) ON DELETE CASCADE, actor_type TEXT NOT NULL, actor_id TEXT, event_type TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL);\n" +
+        "CREATE INDEX IF NOT EXISTS music_job_events_job_idx ON music_job_events(job_id, created_at);"
+      );
+      database.pragma("user_version = 11");
     }
   });
 
