@@ -22,7 +22,7 @@ backup_file="$backup_root/casa-painii-$timestamp.tar.gz"
 was_stopped=0
 swapped=0
 
-for command_name in awk curl tar npm node systemctl realpath install; do
+for command_name in awk curl tar npm node systemctl realpath install grep sleep cp mv rm mkdir chmod date mktemp; do
   command -v "$command_name" >/dev/null 2>&1 || { echo "Missing required command: $command_name" >&2; exit 1; }
 done
 [[ -d "$app_root" && -s "$env_file" ]] || { echo "Existing app or .env not found. This is an upgrade script, not a first-install script." >&2; exit 1; }
@@ -139,7 +139,13 @@ echo "Backup created: $backup_file"
 echo "[4/7] Swapping application code only. Existing state directory is not moved."
 [[ ! -e "$old_app" ]] || { echo "Previous-release path already exists: $old_app" >&2; exit 1; }
 mv "$app_root" "$old_app"
-mv "$stage" "$app_root"
+if ! mv "$stage" "$app_root"; then
+  mv "$old_app" "$app_root"
+  systemctl start "$unit" >/dev/null 2>&1 || true
+  was_stopped=0
+  echo "Could not move the staged release into place; previous application restored." >&2
+  exit 1
+fi
 stage=""
 swapped=1
 
