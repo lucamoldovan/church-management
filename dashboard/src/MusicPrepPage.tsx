@@ -212,12 +212,12 @@ export function MusicPrepPage({ role }: { role: string }) {
         </div>
         <div className="music-asset-state">
           {asset.registered ? <span className="source-pill source-active">Registered</span> : <span className="source-pill">Discovered</span>}
-          {asset.masterReady ? <span className="source-pill source-active">Master protected</span> : <span className="source-pill source-inactive">Master missing</span>}
+          {asset.masterReady && asset.assetIntegrityOk ? <span className="source-pill source-active">Master protected</span> : asset.masterReady || !asset.assetIntegrityOk ? <span className="source-pill source-inactive">Integrity check failed</span> : <span className="source-pill source-inactive">Master missing</span>}
           {asset.keyConfirmed && <span className="source-pill source-active">{asset.originalKey}</span>}
         </div>
         <div className="music-asset-actions">
-          {!asset.registered && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent} onClick={() => void runAction("register", () => registerMusicAsset(asset.id), "MP3 asset registered.")}>Register</button>}
-          {asset.registered && !asset.masterReady && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent} onClick={() => {
+          {!asset.registered && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent || !asset.assetIntegrityOk} onClick={() => void runAction("register", () => registerMusicAsset(asset.id), "MP3 asset registered.")}>Register</button>}
+          {asset.registered && !asset.masterReady && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent || !asset.assetIntegrityOk} onClick={() => {
             if (window.confirm("Protect the current MP3 as the permanent original master? Only do this if it is the untouched original intro.")) {
               void runAction("protect", () => protectMusicAssetMaster(asset.id), "Original master protection job queued.");
             }
@@ -227,7 +227,7 @@ export function MusicPrepPage({ role }: { role: string }) {
               <option value="">Select original key</option>
               {MUSIC_KEYS.map((key) => <option key={key}>{key}</option>)}
             </select>
-            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent || !(keyDrafts[asset.id] ?? asset.originalKey)} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, keyDrafts[asset.id] ?? asset.originalKey ?? ""), "Original key confirmed.")}>Confirm key</button>
+            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent || !asset.assetIntegrityOk || !(keyDrafts[asset.id] ?? asset.originalKey)} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, keyDrafts[asset.id] ?? asset.originalKey ?? ""), "Original key confirmed.")}>Confirm key</button>
           </div>}
         </div>
       </article>)}
@@ -252,7 +252,7 @@ export function MusicPrepPage({ role }: { role: string }) {
         <label>ProPresenter intro asset
           <select value={assetId} onChange={(event) => setAssetId(event.target.value)}>
             <option value="">Choose a registered asset</option>
-            {assets.filter((asset) => asset.registered && asset.masterReady && asset.keyConfirmed && asset.deviceOnline && asset.assetPresent).map((asset) => <option key={asset.id} value={asset.id}>{asset.displayName} · {asset.originalKey}</option>)}
+            {assets.filter((asset) => asset.registered && asset.masterReady && asset.keyConfirmed && asset.deviceOnline && asset.assetPresent && asset.assetIntegrityOk).map((asset) => <option key={asset.id} value={asset.id}>{asset.displayName} · {asset.originalKey}</option>)}
           </select>
         </label>
         <label>Target key
