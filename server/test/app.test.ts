@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1675,5 +1676,80 @@ test("Planning Center service sync imports the selected arrangement key for Musi
     else process.env.PLANNING_CENTER_APP_ID = previousAppId;
     if (previousSecret === undefined) delete process.env.PLANNING_CENTER_SECRET;
     else process.env.PLANNING_CENTER_SECRET = previousSecret;
+  }
+});
+
+
+test("schema 10 production data migrates in place to schema 14 without losing existing records", () => {
+  const directory = mkdtempSync(join(tmpdir(), "casa-painii-schema10-"));
+  const databasePath = join(directory, "church-operations.sqlite");
+  const fixture = new Database(databasePath);
+  try {
+    fixture.pragma("foreign_keys = ON");
+    fixture.exec(`
+      CREATE TABLE operators (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE church_services (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE church_service_items (id TEXT PRIMARY KEY, service_id TEXT NOT NULL REFERENCES church_services(id) ON DELETE CASCADE, title TEXT NOT NULL, item_type TEXT NOT NULL, external_id TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, device_token_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL, software_version TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE media_assets (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, storage_key TEXT NOT NULL UNIQUE, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE playlist_items (id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL REFERENCES playlists(id), media_id TEXT NOT NULL REFERENCES media_assets(id), position INTEGER NOT NULL, duration_seconds INTEGER NOT NULL, UNIQUE(playlist_id, position));
+      INSERT INTO operators VALUES ('operator-1', 'admin', 'existing-password-hash', '2026-01-01T00:00:00Z');
+      INSERT INTO church_services VALUES ('service-1', 'Existing Sunday Service', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO church_service_items VALUES ('item-1', 'service-1', 'Existing Song', 'song', 'plan-1:item-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO devices VALUES ('receiver-1', 'Main Display', 'existing-device-token-hash', 'linux', '1.0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO media_assets VALUES ('media-1', 'Welcome Loop', 'welcome.mp4', 'video/mp4', 100, 'existing-media-hash', '2026-01-01T00:00:00Z');
+      INSERT INTO playlists VALUES ('playlist-1', 'Welcome Playlist', '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO playlist_items VALUES ('playlist-item-1', 'playlist-1', 'media-1', 0, 30);
+    `);
+    fixture.pragma("user_version = 10");
+  } finally {
+    fixture.close();
+  }
+
+  const migrated = openDatabase(databasePath);
+  try {
+    assert.equal(migrated.pragma("user_version", { simple: true }), 14);
+    assert.equal((migrated.prepare("SELECT password_hash FROM operators WHERE id = 'operator-1'").get() as { password_hash: string }).password_hash, "existing-password-hash");
+    assert.equal((migrated.prepare("SELECT title FROM church_services WHERE id = 'service-1'").get() as { title: string }).title, "Existing Sunday Service");
+    assert.equal((migrated.prepare("SELECT external_id FROM church_service_items WHERE id = 'item-1'").get() as { external_id: string }).external_id, "plan-1:item-1");
+    assert.equal((migrated.prepare("SELECT name FROM devices WHERE id = 'receiver-1'").get() as { name: string }).name, "Main Display");
+    assert.equal((migrated.prepare("SELECT display_name FROM media_assets WHERE id = 'media-1'").get() as { display_name: string }).display_name, "Welcome Loop");
+    assert.equal((migrated.prepare("SELECT name FROM playlists WHERE id = 'playlist-1'").get() as { name: string }).name, "Welcome Playlist");
+    assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM playlist_items").get() as { count: number }).count, 1);
+    const itemColumns = new Set((migrated.pragma("table_info(church_service_items)") as Array<{ name: string }>).map((column) => column.name));
+    assert.ok(itemColumns.has("song_key"));
+    assert.ok(itemColumns.has("song_ending_minor"));
+    const jobColumns = new Set((migrated.pragma("table_info(music_jobs)") as Array<{ name: string }>).map((column) => column.name));
+    assert.ok(jobColumns.has("service_item_external_id"));
+    assert.ok(jobColumns.has("song_title"));
+    assert.equal((migrated.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check, "ok");
+  } finally {
+    migrated.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("production refuses to create a missing or empty database unless first-install mode is explicit", () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDatabasePath = process.env.VEYRA_DATABASE_PATH;
+  const previousAllowEmpty = process.env.VEYRA_ALLOW_EMPTY_DATABASE;
+  const directory = mkdtempSync(join(tmpdir(), "casa-painii-prod-db-"));
+  const missingPath = join(directory, "missing.sqlite");
+  const emptyPath = join(directory, "empty.sqlite");
+  try {
+    process.env.NODE_ENV = "production";
+    process.env.VEYRA_ALLOW_EMPTY_DATABASE = "false";
+    process.env.VEYRA_DATABASE_PATH = missingPath;
+    assert.throws(() => openDatabase(missingPath), /refusing to create an empty database/);
+    assert.equal(existsSync(missingPath), false);
+    writeFileSync(emptyPath, "");
+    process.env.VEYRA_DATABASE_PATH = emptyPath;
+    assert.throws(() => openDatabase(emptyPath), /empty or is not a regular file/);
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDatabasePath === undefined) delete process.env.VEYRA_DATABASE_PATH; else process.env.VEYRA_DATABASE_PATH = previousDatabasePath;
+    if (previousAllowEmpty === undefined) delete process.env.VEYRA_ALLOW_EMPTY_DATABASE; else process.env.VEYRA_ALLOW_EMPTY_DATABASE = previousAllowEmpty;
+    rmSync(directory, { recursive: true, force: true });
   }
 });
