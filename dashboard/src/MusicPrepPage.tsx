@@ -49,7 +49,7 @@ export function MusicPrepPage({ role }: { role: string }) {
   const [workspace, setWorkspace] = useState<ChurchServiceWorkspace | null>(null);
   const [songId, setSongId] = useState("");
   const [assetId, setAssetId] = useState("");
-  const [keyDraft, setKeyDraft] = useState("C Major");
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [targetKey, setTargetKey] = useState("C Major");
   const [pairing, setPairing] = useState<{ code: string; expiresAt: string } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -105,10 +105,7 @@ export function MusicPrepPage({ role }: { role: string }) {
   const selectedSong = songs.find((song) => song.id === songId) ?? null;
 
   useEffect(() => {
-    if (selectedAsset?.originalKey) {
-      setKeyDraft(selectedAsset.originalKey);
-      setTargetKey(selectedAsset.originalKey);
-    }
+    if (selectedAsset?.originalKey) setTargetKey(selectedAsset.originalKey);
   }, [assetId]);
 
   const runAction = async (label: string, action: () => Promise<unknown>, success: string) => {
@@ -207,10 +204,10 @@ export function MusicPrepPage({ role }: { role: string }) {
             }
           }}>Protect original</button>}
           {asset.registered && asset.masterReady && !asset.keyConfirmed && canProduce && <div className="music-key-control">
-            <select value={assetId === asset.id ? keyDraft : "C Major"} onChange={(event) => { setAssetId(asset.id); setKeyDraft(event.target.value); }}>
+            <select value={keyDrafts[asset.id] ?? asset.originalKey ?? "C Major"} onChange={(event) => setKeyDrafts((current) => ({ ...current, [asset.id]: event.target.value }))}>
               {MUSIC_KEYS.map((key) => <option key={key}>{key}</option>)}
             </select>
-            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, assetId === asset.id ? keyDraft : "C Major"), "Original key confirmed.")}>Confirm key</button>
+            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, keyDrafts[asset.id] ?? "C Major"), "Original key confirmed.")}>Confirm key</button>
           </div>}
         </div>
       </article>)}
