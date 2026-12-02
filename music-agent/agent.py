@@ -214,10 +214,10 @@ def render_job(path: Path, job: dict[str, Any], cache_path: Path) -> Path:
 
 def process_job(config: dict[str, Any], job: dict[str, Any]) -> None:
     job_id = str(job["id"])
-    path = local_asset(config, str(job["agentAssetId"]))
     cache_path = JOBS_ROOT / (job_id + ".mp3")
     phase = job.get("phase")
     try:
+        path = local_asset(config, str(job["agentAssetId"]))
         if phase == "protect_master":
             existing_master, manifest = master_status(path)
             if not manifest:
@@ -239,11 +239,23 @@ def process_job(config: dict[str, Any], job: dict[str, Any]) -> None:
             return
 
         if phase == "replace":
+            expected_preview_hash = job.get("previewSha256")
+            if not isinstance(expected_preview_hash, str) or len(expected_preview_hash) != 64:
+                raise RuntimeError("The approved preview hash is missing. Create a fresh preview before replacing the asset.")
             if not cache_path.is_file():
-                render_job(path, job, cache_path)
+                raise RuntimeError("The locally approved preview is missing. No replacement was made; create a fresh preview.")
+            if sha256_file(cache_path) != expected_preview_hash:
+                raise RuntimeError("The local preview differs from the preview approved in the dashboard. No replacement was made.")
             validate_audio(cache_path)
             _master, manifest = verify_master_and_current_file(path)
-            output_hash, _backup = replace_asset_transaction(cache_path, path, manifest)
+            current_hash = sha256_file(path)
+            if current_hash == expected_preview_hash:
+                # The previous run may have completed the atomic swap but lost its server acknowledgement.
+                output_hash = current_hash
+            else:
+                output_hash, _backup = replace_asset_transaction(cache_path, path, manifest)
+            if output_hash != expected_preview_hash:
+                raise RuntimeError("The replaced MP3 does not match the preview approved in the dashboard.") 
             api_request(config, f"/api/v1/music-agent/jobs/{job_id}/complete", {"outputSha256": output_hash})
             try:
                 cache_path.unlink()
