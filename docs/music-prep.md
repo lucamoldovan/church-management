@@ -27,7 +27,7 @@ npm run build
 npm test
 ```
 
-The schema migrates to version 13 automatically. Preview files are stored in a private `music-previews` directory beside the configured `VEYRA_DATABASE_PATH`; set `MUSIC_PREVIEW_DIRECTORY` explicitly if the deployment uses a custom state layout.
+The schema migrates from the existing version 10 installation to version 14 automatically. The migration is additive: it creates Music Prep tables, adds nullable song-key columns, and adds immutable song-title snapshots to Music Prep jobs. It does not recreate operators, services, Planning Center people, teams, NDI devices, media assets or playlists. Preview files are stored in a private `music-previews` directory beside the configured `VEYRA_DATABASE_PATH`; set `MUSIC_PREVIEW_DIRECTORY` explicitly if the deployment uses a custom state layout.
 
 The Mac mini agent requires an authenticated device credential. Pairing codes are 12 digits, expire after ten minutes and can be used once. Agent tokens are stored as hashes in SQLite and can be revoked from Music Prep.
 
@@ -78,3 +78,16 @@ The agent never accepts an arbitrary file path or shell command from the server.
 Do not start with the actual Sunday intro. Register a disposable test MP3 in the same ProPresenter Media/Assets directory, protect its master, create a preview, listen to it, approve it and verify that the local backup and manifest were created. Then verify ProPresenter playback; ProPresenter may need to reload media already cached in memory.
 
 Use HTTPS whenever practical. If the existing private-LAN HTTP mode is used, keep the server and Mac mini on the trusted church LAN because the agent bearer token travels over that connection.
+
+
+## Existing-installation upgrade (Debian)
+
+Use the in-place upgrade script from a checked-out copy of this branch. It requires the existing `.env` and database file, builds a release in a separate staging directory, stops the service only for the backup/swap, archives `/var/lib/church-operations` plus the existing `.env`, and keeps the previous application directory. It does not run first-time setup or create a new production database. The script checks the existing database path and integrity before swapping code. After startup it verifies the migrated schema and health endpoint. If startup or verification fails, it restores both the previous application and the matching database/state backup.
+
+Run it from the repository checkout:
+
+```bash
+sudo bash deploy/upgrade-in-place.sh
+```
+
+The script expects `VEYRA_DATABASE_PATH` in the existing `/opt/church-operations/.env` to be an absolute path inside `/var/lib/church-operations`. Keep the generated backup and previous release until the upgraded service has been verified. Do not restore only old application code after schema migration: the previous app cannot understand the newer schema.
