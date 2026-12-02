@@ -1279,7 +1279,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (!requireOperator(request, reply)) return;
     const service = database.prepare("SELECT id, title, starts_at AS startsAt, ends_at AS endsAt, status, location, notes, source, external_id AS externalId, service_type_name AS serviceTypeName FROM church_services WHERE id = ? AND source = 'planning_center'").get(request.params.serviceId);
     if (!service) return reply.code(404).send({ error: "Service not found" });
-    const items = database.prepare("SELECT id, position, title, item_type AS itemType, duration_seconds AS durationSeconds, assigned_to AS assignedTo, notes, song_external_id AS songExternalId, arrangement_external_id AS arrangementExternalId, service_position AS servicePosition FROM church_service_items WHERE service_id = ? ORDER BY position ASC, title COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
+    const items = database.prepare("SELECT id, position, title, item_type AS itemType, duration_seconds AS durationSeconds, assigned_to AS assignedTo, notes, song_external_id AS songExternalId, arrangement_external_id AS arrangementExternalId, service_position AS servicePosition, song_key AS songKey, song_key_minor AS songKeyMinor, song_ending_key AS songEndingKey, song_ending_minor AS songEndingMinor FROM church_service_items WHERE service_id = ? ORDER BY position ASC, title COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
     const itemAssignments = database.prepare("SELECT ia.id, ia.item_id AS itemId, ia.assignable_type AS assignableType, ia.assignable_external_id AS assignableExternalId, COALESCE(p.display_name, pos.name, ia.display_name) AS displayName FROM service_item_assignments ia LEFT JOIN service_people p ON p.id = ia.person_id LEFT JOIN service_positions pos ON pos.id = ia.position_id JOIN church_service_items i ON i.id = ia.item_id WHERE i.service_id = ? ORDER BY displayName COLLATE NOCASE").all(request.params.serviceId);
     const teams = database.prepare("SELECT t.id, t.external_id AS externalId, t.name, t.sequence FROM service_plan_teams pt JOIN service_teams t ON t.id = pt.team_id WHERE pt.service_id = ? ORDER BY pt.position, t.sequence, t.name COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
     const teamLeaders = database.prepare("SELECT tl.team_id AS teamId, p.display_name AS personName FROM service_team_leaders tl JOIN service_people p ON p.id = tl.person_id WHERE tl.team_id IN (SELECT team_id FROM service_plan_teams WHERE service_id = ?) ORDER BY p.display_name COLLATE NOCASE").all(request.params.serviceId) as Array<{ teamId: string; personName: string }>;
@@ -1705,7 +1705,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         for (const plan of plansResult.data) {
           const planPath = "/service_types/" + encodeURIComponent(typeId) + "/plans/" + encodeURIComponent(plan.id);
           const [itemsResult, peopleResult, timesResult, signupTeamsResult] = await Promise.all([
-            fetchAll(apiBase + planPath + "/items?include=song,arrangement&per_page=100"),
+            fetchAll(apiBase + planPath + "/items?include=song,arrangement,key&per_page=100"),
             fetchAll(apiBase + planPath + "/team_members?include=person,team&per_page=100"),
             fetchAll(apiBase + planPath + "/plan_times?per_page=100"),
             fetchAll(apiBase + planPath + "/signup_teams?per_page=100"),
@@ -1813,12 +1813,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               const songRef = relationship(item, "song");
               const arrangementRef = relationship(item, "arrangement");
               const itemId = randomUUID();
-              database.prepare("INSERT INTO church_service_items (id, service_id, position, title, item_type, duration_seconds, notes, external_id, song_external_id, arrangement_external_id, service_position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+              const keyRef = relationship(item, "key");
+              const keyResource = keyRef ? planIncluded.get("Key:" + keyRef.id) : undefined;
+              const keyAttributes = keyResource?.attributes ?? {};
+              const startingKey = typeof keyAttributes.starting_key === "string" ? keyAttributes.starting_key.slice(0, 8) : null;
+              const startingMinor = typeof keyAttributes.starting_minor === "boolean" ? (keyAttributes.starting_minor ? 1 : 0) : null;
+              const endingKey = typeof keyAttributes.ending_key === "string" ? keyAttributes.ending_key.slice(0, 8) : null;
+              const endingMinor = typeof keyAttributes.ending_minor === "boolean" ? (keyAttributes.ending_minor ? 1 : 0) : null;
+              database.prepare("INSERT INTO church_service_items (id, service_id, position, title, item_type, duration_seconds, notes, external_id, song_external_id, arrangement_external_id, service_position, song_key, song_key_minor, song_ending_key, song_ending_minor, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .run(itemId, localServiceId, position, itemTitle, itemType,
                   typeof ia.length === "number" ? ia.length : null,
                   typeof ia.description === "string" ? ia.description.slice(0, 4000) : null,
                   plan.id + ":" + item.id, songRef?.id ?? null, arrangementRef?.id ?? null,
-                  typeof ia.service_position === "string" ? ia.service_position : null, now(), now());
+                  typeof ia.service_position === "string" ? ia.service_position : null,
+                  startingKey, startingMinor, endingKey, endingMinor, now(), now());
               insertedItems.set(item.id, itemId);
               itemsImported++;
             }
