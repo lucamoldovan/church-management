@@ -41,7 +41,7 @@ const dateLabel = (value: string | null) => value
   : "Date not set";
 
 function pcoTargetKey(song: ChurchServiceItem | null): string | null {
-  if (!song?.songKey) return null;
+  if (!song?.songKey || song.songKeyMinor === null || song.songKeyMinor === undefined) return null;
   const note = song.songKey.trim().replace(/\\s+/g, "");
   const enharmonic: Record<string, string> = {
     "C#": "C♯", "Db": "C♯", "D♭": "C♯",
