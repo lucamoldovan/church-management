@@ -1597,3 +1597,68 @@ test("Planning Center sync rejects a concurrent second sync request", async () =
     else process.env.PLANNING_CENTER_SECRET = previousSecret;
   }
 });
+
+
+test("Planning Center service sync imports the selected arrangement key for Music Prep", async () => {
+  const previousAppId = process.env.PLANNING_CENTER_APP_ID;
+  const previousSecret = process.env.PLANNING_CENTER_SECRET;
+  const originalFetch = globalThis.fetch;
+  process.env.PLANNING_CENTER_APP_ID = "test-app-id";
+  process.env.PLANNING_CENTER_SECRET = "test-app-secret";
+  const empty = { data: [], included: [], links: {} };
+  const responses: Array<[string, unknown]> = [
+    ["/people/v2/people?", empty],
+    ["/services/v2/service_types?per_page=100", { data: [{ type: "ServiceType", id: "type-1", attributes: { name: "Sunday Service" } }], links: {} }],
+    ["/service_types/type-1/teams?", empty],
+    ["/service_types/type-1/plans?", { data: [{ type: "Plan", id: "plan-1", attributes: { series_title: "Sunday Gathering", sort_date: "2026-12-06T09:00:00+02:00" } }], links: {} }],
+    ["/plans/plan-1/items?", {
+      data: [{
+        type: "Item", id: "item-1",
+        attributes: { title: "First Song", item_type: "song", sequence: 1, length: 300 },
+        relationships: {
+          song: { data: { type: "Song", id: "song-1" } },
+          arrangement: { data: { type: "Arrangement", id: "arrangement-1" } },
+          key: { data: { type: "Key", id: "key-1" } },
+        },
+      }],
+      included: [{ type: "Key", id: "key-1", attributes: { starting_key: "D", starting_minor: false, ending_key: "D", ending_minor: false } }],
+      links: {},
+    }],
+    ["/plans/plan-1/team_members?", empty],
+    ["/plans/plan-1/plan_times?", empty],
+    ["/plans/plan-1/signup_teams?", empty],
+    ["/items/item-1/item_assignments?", empty],
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const match = responses.find(([suffix]) => url.includes(suffix));
+    if (!match) throw new Error("Unexpected mocked Planning Center request: " + url);
+    return new Response(JSON.stringify(match[1]), { status: 200 });
+  }) as typeof fetch;
+
+  const app = createTestApp();
+  try {
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/setup",
+      payload: { setupKey: "test-setup-key", username: "admin", password: "a-very-long-test-password" },
+    });
+    const headers = { cookie: String(setup.headers["set-cookie"]).split(";")[0] };
+    const sync = await app.inject({ method: "POST", url: "/api/v1/integrations/planning-center/sync", headers });
+    assert.equal(sync.statusCode, 200);
+    const services = await app.inject({ method: "GET", url: "/api/v1/church/services", headers });
+    const serviceId = services.json().services[0].id as string;
+    const workspace = await app.inject({ method: "GET", url: "/api/v1/church/services/" + serviceId + "/workspace", headers });
+    assert.equal(workspace.statusCode, 200);
+    assert.equal(workspace.json().items[0].title, "First Song");
+    assert.equal(workspace.json().items[0].songKey, "D");
+    assert.equal(workspace.json().items[0].songKeyMinor, 0);
+  } finally {
+    await app.close();
+    globalThis.fetch = originalFetch;
+    if (previousAppId === undefined) delete process.env.PLANNING_CENTER_APP_ID;
+    else process.env.PLANNING_CENTER_APP_ID = previousAppId;
+    if (previousSecret === undefined) delete process.env.PLANNING_CENTER_SECRET;
+    else process.env.PLANNING_CENTER_SECRET = previousSecret;
+  }
+});
