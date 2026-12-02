@@ -141,7 +141,7 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
 
   app.post<{ Params: { assetId: string } }>("/api/v1/music-prep/assets/:assetId/register", async (request, reply) => {
     if (!options.requireProductionOperator(request, reply)) return;
-    const result = db.prepare("UPDATE music_assets SET registered = 1, updated_at = ? WHERE id = ? AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)").run(new Date().toISOString(), new Date(Date.now() - 120_000).toISOString(), request.params.assetId);
+    const result = db.prepare("UPDATE music_assets SET registered = 1, updated_at = ? WHERE id = ? AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)").run(new Date().toISOString(), request.params.assetId, new Date(Date.now() - 120_000).toISOString());
     if (!result.changes) return reply.code(404).send({ error: "Music asset not found." });
     return { registered: true };
   });
@@ -180,12 +180,14 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
       .get(body.serviceItemId, body.serviceId) as { id: string; itemType: string } | undefined;
     if (!item) return reply.code(404).send({ error: "The selected song does not belong to this Planning Center service." });
     if (item.itemType.toLowerCase() !== "song") return reply.code(400).send({ error: "Music Prep can only target a song rundown item." });
-    const asset = db.prepare("SELECT id, device_id AS deviceId, original_key AS originalKey, key_confirmed AS keyConfirmed, master_ready AS masterReady, registered FROM music_assets WHERE id = ?")
-      .get(body.assetId) as { id: string; deviceId: string; originalKey: string | null; keyConfirmed: number; masterReady: number; registered: number } | undefined;
+    const asset = db.prepare("SELECT id, device_id AS deviceId, original_key AS originalKey, key_confirmed AS keyConfirmed, master_ready AS masterReady, registered, last_seen_at AS lastSeenAt FROM music_assets WHERE id = ?")
+      .get(body.assetId) as { id: string; deviceId: string; originalKey: string | null; keyConfirmed: number; masterReady: number; registered: number; lastSeenAt: string } | undefined;
     if (!asset || asset.registered !== 1) return reply.code(404).send({ error: "Registered music asset not found." });
+    if (Date.now() - Date.parse(asset.lastSeenAt) > 120_000) return reply.code(409).send({ error: "The MP3 asset is no longer present on the Mac mini." });
     if (!asset.masterReady) return reply.code(409).send({ error: "Protect the original master before creating a transpose job." });
     if (!asset.originalKey || asset.keyConfirmed !== 1) return reply.code(409).send({ error: "Confirm the original key for this asset before transposing." });
-    if (!db.prepare("SELECT id FROM music_devices WHERE id = ? AND revoked_at IS NULL").get(asset.deviceId)) return reply.code(409).send({ error: "The Mac mini agent is revoked." });
+    const device = db.prepare("SELECT id, last_seen_at AS lastSeenAt FROM music_devices WHERE id = ? AND revoked_at IS NULL").get(asset.deviceId) as { id: string; lastSeenAt: string | null } | undefined;
+    if (!device || !device.lastSeenAt || Date.now() - Date.parse(device.lastSeenAt) > 45_000) return reply.code(409).send({ error: "The Mac mini agent is offline." });
     const semitones = shiftBetween(asset.originalKey, body.targetKey);
     const now = new Date().toISOString(), id = randomUUID();
     db.prepare("INSERT INTO music_jobs (id, service_id, service_item_id, asset_id, action, status, source_key, target_key, semitones, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'transpose', 'queued', ?, ?, ?, ?, ?, ?)")
