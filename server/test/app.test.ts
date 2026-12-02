@@ -1621,14 +1621,26 @@ test("Planning Center service sync imports the selected arrangement key for Musi
           arrangement: { data: { type: "Arrangement", id: "arrangement-1" } },
           key: { data: { type: "Key", id: "key-1" } },
         },
+      }, {
+        type: "Item", id: "item-2",
+        attributes: { title: "Second Song", item_type: "song", sequence: 2, length: 240 },
+        relationships: {
+          song: { data: { type: "Song", id: "song-2" } },
+          arrangement: { data: { type: "Arrangement", id: "arrangement-2" } },
+          key: { data: { type: "Key", id: "key-2" } },
+        },
       }],
-      included: [{ type: "Key", id: "key-1", attributes: { starting_key: "D", starting_minor: false, ending_key: "D", ending_minor: false } }],
+      included: [
+        { type: "Key", id: "key-1", attributes: { starting_key: "D", starting_minor: false, ending_key: "D", ending_minor: false } },
+        { type: "Key", id: "key-2", attributes: { starting_key: "Bbm", starting_minor: true, ending_key: "C", ending_minor: false } },
+      ],
       links: {},
     }],
     ["/plans/plan-1/team_members?", empty],
     ["/plans/plan-1/plan_times?", empty],
     ["/plans/plan-1/signup_teams?", empty],
     ["/items/item-1/item_assignments?", empty],
+    ["/items/item-2/item_assignments?", empty],
   ];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -1654,6 +1666,8 @@ test("Planning Center service sync imports the selected arrangement key for Musi
     assert.equal(workspace.json().items[0].title, "First Song");
     assert.equal(workspace.json().items[0].songKey, "D");
     assert.equal(workspace.json().items[0].songKeyMinor, 0);
+    assert.equal(workspace.json().items[1].songKey, "Bbm");
+    assert.equal(workspace.json().items[1].songKeyMinor, 1);
   } finally {
     await app.close();
     globalThis.fetch = originalFetch;
