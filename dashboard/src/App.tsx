@@ -21,6 +21,7 @@ import {
   Mic,
   Monitor,
   MonitorPlay,
+  Music2,
   Network,
   Plus,
   Radio,
@@ -35,13 +36,15 @@ import { createDevicePairingCode, createInitialOperator, getAuthSession, getDevi
 import { MediaPage, PlaylistsPage, SourcesPage } from "./MediaPages";
 import { ChurchPage, PeoplePage } from "./ChurchPages";
 import { MicrophonesPage } from "./MicrophonesPage";
+import { MusicPrepPage } from "./MusicPrepPage";
 
-type Page = "overview" | "services" | "people" | "microphones" | "staff" | "events" | "groups" | "production" | "devices" | "sources" | "media" | "playlists" | "system";
+type Page = "overview" | "services" | "music-prep" | "people" | "microphones" | "staff" | "events" | "groups" | "production" | "devices" | "sources" | "media" | "playlists" | "system";
 type AuthState = "checking" | "setup" | "login" | "authenticated" | "unavailable";
 
 const navigation: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "services", label: "Services", icon: CalendarDays },
+  { id: "music-prep", label: "Music Prep", icon: Music2 },
   { id: "people", label: "People", icon: UsersRound },
   { id: "microphones", label: "Microphones", icon: Mic },
   { id: "staff", label: "Staff", icon: Users },
@@ -254,6 +257,7 @@ function App() {
             />
           )}
           {page === "services" && <ChurchPage page="services" role={operator.role} operatorId={operator.id} />}
+          {page === "music-prep" && <MusicPrepPage role={operator.role} />}
           {page === "people" && <PeoplePage />}
           {page === "microphones" && <MicrophonesPage />}
           {page === "staff" && <ChurchPage page="staff" role={operator.role} operatorId={operator.id} />}
