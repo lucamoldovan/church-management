@@ -292,6 +292,7 @@ export interface ChurchServiceItem {
   id: string; position: number; title: string; itemType: string; durationSeconds: number | null;
   assignedTo: string | null; notes: string | null; songExternalId?: string | null;
   arrangementExternalId?: string | null; servicePosition?: string | null;
+  songKey?: string | null; songKeyMinor?: number | null; songEndingKey?: string | null; songEndingMinor?: number | null;
   assignments?: Array<{ id: string; itemId: string; assignableType: string; assignableExternalId: string; displayName: string | null }>;
 }
 export interface ServicePlanTeam { id: string; externalId: string; name: string; sequence: number | null; leaders?: string[]; }
