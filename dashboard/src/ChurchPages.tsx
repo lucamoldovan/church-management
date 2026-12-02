@@ -260,7 +260,7 @@ export function ChurchPage({ page, role, operatorId }: { page: ChurchPageId; rol
                     <span className="service-rundown-number">{String(index + 1).padStart(2, "0")}</span>
                     <div className="service-rundown-copy">
                       <div className="service-rundown-title">{isCurrent && <span className="live-now-pill"><span/> NOW</span>}<strong>{item.title}</strong></div>
-                      <small>{item.itemType}{item.durationSeconds ? ` · ${Math.round(item.durationSeconds / 60)} min` : ""}{item.servicePosition ? ` · ${item.servicePosition}` : ""}{item.songKey ? ` · Key: ${item.songKey}${item.songKeyMinor ? " Minor" : " Major"}` : ""}</small>
+                      <small>{item.itemType}{item.durationSeconds ? ` · ${Math.round(item.durationSeconds / 60)} min` : ""}{item.servicePosition ? ` · ${item.servicePosition}` : ""}{item.songKey ? ` · Key: ${item.songKey}${item.songKeyMinor === null || item.songKeyMinor === undefined ? "" : item.songKeyMinor ? " Minor" : " Major"}` : ""}</small>
                       {item.notes && <p>{item.notes}</p>}
                       {!!item.assignments?.length && <div className="item-assignment-list">Assigned: {item.assignments.map((assignment) => assignment.displayName).filter(Boolean).join(", ")}</div>}
                     </div>
