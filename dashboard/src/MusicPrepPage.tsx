@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, AudioLines, Check, Copy, Music2, Radio, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   approveMusicTransposeJob,
+  cancelMusicJob,
   createMusicAgentPairingCode,
   createMusicTransposeJob,
   getChurchServiceWorkspace,
@@ -287,6 +288,11 @@ export function MusicPrepPage({ role }: { role: string }) {
             void runAction("approve", () => approveMusicTransposeJob(job.id), "Preview approved. The Mac mini will perform the local replacement.");
           }
         }}>Approve & replace</button>}
+        {["queued", "preview_ready", "approved"].includes(job.status) && canProduce && <button className="button button-secondary" disabled={!!busy} onClick={() => {
+          if (window.confirm("Cancel this Music Prep job? No ProPresenter file will be replaced.")) {
+            void runAction("cancel", () => cancelMusicJob(job.id), "Music Prep job cancelled.");
+          }
+        }}>Cancel</button>}
       </article>)}
       {!jobs.length && <div className="music-empty"><AudioLines size={22}/><strong>No Music Prep jobs yet</strong><span>Protect an original master, confirm its key and create the first preview.</span></div>}
     </section>
