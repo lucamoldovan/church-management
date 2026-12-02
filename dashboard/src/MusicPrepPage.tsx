@@ -223,10 +223,11 @@ export function MusicPrepPage({ role }: { role: string }) {
             }
           }}>Protect original</button>}
           {asset.registered && asset.masterReady && !asset.keyConfirmed && canProduce && <div className="music-key-control">
-            <select value={keyDrafts[asset.id] ?? asset.originalKey ?? "C Major"} onChange={(event) => setKeyDrafts((current) => ({ ...current, [asset.id]: event.target.value }))}>
+            <select value={keyDrafts[asset.id] ?? asset.originalKey ?? ""} onChange={(event) => setKeyDrafts((current) => ({ ...current, [asset.id]: event.target.value }))}>
+              <option value="">Select original key</option>
               {MUSIC_KEYS.map((key) => <option key={key}>{key}</option>)}
             </select>
-            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, keyDrafts[asset.id] ?? "C Major"), "Original key confirmed.")}>Confirm key</button>
+            <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent || !(keyDrafts[asset.id] ?? asset.originalKey)} onClick={() => void runAction("save-key", () => setMusicAssetKey(asset.id, keyDrafts[asset.id] ?? asset.originalKey ?? ""), "Original key confirmed.")}>Confirm key</button>
           </div>}
         </div>
       </article>)}
