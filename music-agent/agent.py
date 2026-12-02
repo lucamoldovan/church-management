@@ -231,8 +231,10 @@ def process_job(config: dict[str, Any], job: dict[str, Any]) -> None:
     try:
         path = local_asset(config, str(job["agentAssetId"]))
         if phase == "protect_master":
-            existing_master, manifest = master_status(path)
-            if not manifest:
+            _existing_master, manifest = master_status(path)
+            if manifest:
+                verify_master_and_current_file(path)
+            else:
                 create_master(path)
             api_request(config, f"/api/v1/music-agent/jobs/{job_id}/complete", {})
             sync_assets(config)
