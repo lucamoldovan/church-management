@@ -210,6 +210,17 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     return reply.code(201).send({ jobId: id, status: "queued", sourceKey: asset.originalKey, targetKey: body.targetKey, semitones });
   });
 
+  app.post<{ Params: { jobId: string } }>("/api/v1/music-prep/jobs/:jobId/cancel", async (request, reply) => {
+    const operator = options.requireProductionOperator(request, reply); if (!operator) return;
+    const now = new Date().toISOString();
+    const changed = db.prepare("UPDATE music_jobs SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('queued','preview_ready','approved')")
+      .run(now, request.params.jobId);
+    if (!changed.changes) return reply.code(409).send({ error: "This job is already processing or cannot be cancelled." });
+    db.prepare("INSERT INTO music_job_events (id, job_id, actor_type, actor_id, event_type, message, created_at) VALUES (?, ?, 'operator', ?, 'cancelled', 'Job cancelled by production operator', ?)")
+      .run(randomUUID(), request.params.jobId, operator.id, now);
+    return { cancelled: true, status: "cancelled" };
+  });
+
   app.get("/api/v1/music-prep/jobs", async (request, reply) => {
     if (!options.requireOperator(request, reply)) return;
     const jobs = db.prepare("SELECT j.id, j.action, j.status, j.source_key AS sourceKey, j.target_key AS targetKey, j.semitones, j.error, j.created_at AS createdAt, j.updated_at AS updatedAt, j.completed_at AS completedAt, j.preview_storage_key AS previewStorageKey, j.service_id AS serviceId, j.service_item_id AS serviceItemId, s.title AS serviceTitle, i.title AS songTitle, a.display_name AS assetName FROM music_jobs j LEFT JOIN church_services s ON s.id = j.service_id LEFT JOIN church_service_items i ON i.id = j.service_item_id JOIN music_assets a ON a.id = j.asset_id ORDER BY j.created_at DESC LIMIT 50").all() as Array<Record<string, unknown>>;
