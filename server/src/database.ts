@@ -1,15 +1,32 @@
 import Database from "better-sqlite3";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 export type VeyraDatabase = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 13;
+const CURRENT_SCHEMA_VERSION = 14;
 
-export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite"): VeyraDatabase {
+export function openDatabase(
+  databasePath = process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite",
+  options: { allowEmptyDatabase?: boolean } = {},
+): VeyraDatabase {
+  const production = process.env.NODE_ENV === "production";
+  const allowEmptyDatabase = options.allowEmptyDatabase ?? (!production || process.env.VEYRA_ALLOW_EMPTY_DATABASE === "true");
+  if (production && !allowEmptyDatabase && !process.env.VEYRA_DATABASE_PATH?.trim()) {
+    throw new Error("VEYRA_DATABASE_PATH must explicitly point to the existing production database; refusing to create a new database.");
+  }
   const resolvedPath = databasePath === ":memory:" ? databasePath : resolve(databasePath);
 
   if (resolvedPath !== ":memory:") {
+    if (production && !allowEmptyDatabase) {
+      if (!existsSync(resolvedPath)) {
+        throw new Error(`Production database does not exist at ${resolvedPath}; refusing to create an empty database.`);
+      }
+      const databaseInfo = statSync(resolvedPath);
+      if (!databaseInfo.isFile() || databaseInfo.size === 0) {
+        throw new Error(`Production database at ${resolvedPath} is empty or is not a regular file; refusing to initialize it.`);
+      }
+    }
     const directory = dirname(resolvedPath);
     const absoluteDirectory = resolve(directory);
     const homeDirectory = process.env.HOME ? resolve(process.env.HOME) : "";
@@ -50,6 +67,10 @@ export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "
   database.pragma("busy_timeout = 5000");
 
   const currentVersion = database.pragma("user_version", { simple: true }) as number;
+  if (production && !allowEmptyDatabase && currentVersion === 0) {
+    database.close();
+    throw new Error("Production database has schema version 0; refusing to run first-time setup against an unexpected database.");
+  }
   if (currentVersion > CURRENT_SCHEMA_VERSION) {
     database.close();
     throw new Error(
@@ -394,6 +415,13 @@ export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "
       const assetColumns = new Set((database.pragma("table_info(music_assets)") as Array<{ name: string }>).map((column) => column.name));
       if (!assetColumns.has("asset_integrity_ok")) database.exec("ALTER TABLE music_assets ADD COLUMN asset_integrity_ok INTEGER NOT NULL DEFAULT 1");
       database.pragma("user_version = 13");
+    }
+
+    if (currentVersion < 14) {
+      const jobColumns = new Set((database.pragma("table_info(music_jobs)") as Array<{ name: string }>).map((column) => column.name));
+      if (!jobColumns.has("service_item_external_id")) database.exec("ALTER TABLE music_jobs ADD COLUMN service_item_external_id TEXT");
+      if (!jobColumns.has("song_title")) database.exec("ALTER TABLE music_jobs ADD COLUMN song_title TEXT");
+      database.pragma("user_version = 14");
     }
   });
 
