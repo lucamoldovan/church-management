@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 
 export type VeyraDatabase = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 12;
+const CURRENT_SCHEMA_VERSION = 13;
 
 export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite"): VeyraDatabase {
   const resolvedPath = databasePath === ":memory:" ? databasePath : resolve(databasePath);
@@ -388,6 +388,12 @@ export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "
       if (!itemColumns.has("song_ending_key")) database.exec("ALTER TABLE church_service_items ADD COLUMN song_ending_key TEXT");
       if (!itemColumns.has("song_ending_minor")) database.exec("ALTER TABLE church_service_items ADD COLUMN song_ending_minor INTEGER");
       database.pragma("user_version = 12");
+    }
+
+    if (currentVersion < 13) {
+      const assetColumns = new Set((database.pragma("table_info(music_assets)") as Array<{ name: string }>).map((column) => column.name));
+      if (!assetColumns.has("asset_integrity_ok")) database.exec("ALTER TABLE music_assets ADD COLUMN asset_integrity_ok INTEGER NOT NULL DEFAULT 1");
+      database.pragma("user_version = 13");
     }
   });
 
