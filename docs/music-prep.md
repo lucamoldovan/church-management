@@ -27,7 +27,7 @@ npm run build
 npm test
 ```
 
-The schema migrates to version 12 automatically. Preview files are stored in a private `music-previews` directory beside the configured `VEYRA_DATABASE_PATH`; set `MUSIC_PREVIEW_DIRECTORY` explicitly if the deployment uses a custom state layout.
+The schema migrates to version 13 automatically. Preview files are stored in a private `music-previews` directory beside the configured `VEYRA_DATABASE_PATH`; set `MUSIC_PREVIEW_DIRECTORY` explicitly if the deployment uses a custom state layout.
 
 The Mac mini agent requires an authenticated device credential. Pairing codes are 12 digits, expire after ten minutes and can be used once. Agent tokens are stored as hashes in SQLite and can be revoked from Music Prep.
 
@@ -71,7 +71,7 @@ The LaunchAgent runs after the ProPresenter macOS user logs in. No Terminal wind
 8. The agent verifies that the local cached preview still matches the exact SHA-256 hash that was approved, rechecks the current ProPresenter file hash, creates a recovery copy and performs the transactional replacement.
 9. The agent reports the final hash and the server records the job event.
 
-The agent never accepts an arbitrary file path or shell command from the server. It resolves job asset IDs only against its own discovered inventory. A stale or changed ProPresenter MP3 causes the job to stop rather than overwrite unexpected content.
+The agent never accepts an arbitrary file path or shell command from the server. It resolves job asset IDs only against its own discovered inventory. A stale or changed ProPresenter MP3 causes the job to stop rather than overwrite unexpected content. The agent reports whether the live asset still matches its protected-master history, so the dashboard can block new jobs when that integrity check fails.
 
 ## First live test
 
