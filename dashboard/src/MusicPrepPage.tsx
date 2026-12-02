@@ -14,6 +14,7 @@ import {
   revokeMusicAgent,
   setMusicAssetKey,
   type ChurchService,
+  type ChurchServiceItem,
   type ChurchServiceWorkspace,
   type MusicPrepAsset,
   type MusicPrepJob,
@@ -38,6 +39,22 @@ function sundayService(services: ChurchService[]): string {
 const dateLabel = (value: string | null) => value
   ? new Date(value).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
   : "Date not set";
+
+function pcoTargetKey(song: ChurchServiceItem | null): string | null {
+  if (!song?.songKey) return null;
+  const note = song.songKey.trim().replace(/\\s+/g, "");
+  const enharmonic: Record<string, string> = {
+    "C#": "C♯", "Db": "C♯", "D♭": "C♯",
+    "D#": "D♯", "Eb": "D♯", "E♭": "D♯",
+    "F#": "F♯", "Gb": "F♯", "G♭": "F♯",
+    "G#": "G♯", "Ab": "G♯", "A♭": "G♯",
+    "A#": "A♯", "Bb": "A♯", "B♭": "A♯",
+    "Cb": "B", "C♭": "B", "E#": "F", "B#": "C",
+  };
+  const normalized = enharmonic[note] ?? note.replace("#", "♯");
+  const key = normalized + (song.songKeyMinor ? " Minor" : " Major");
+  return MUSIC_KEYS.includes(key) ? key : null;
+}
 
 export function MusicPrepPage({ role }: { role: string }) {
   const canProduce = role === "admin" || role === "production";
@@ -105,8 +122,10 @@ export function MusicPrepPage({ role }: { role: string }) {
   const selectedSong = songs.find((song) => song.id === songId) ?? null;
 
   useEffect(() => {
-    if (selectedAsset?.originalKey) setTargetKey(selectedAsset.originalKey);
-  }, [assetId]);
+    const planKey = pcoTargetKey(selectedSong);
+    if (planKey) setTargetKey(planKey);
+    else if (selectedAsset?.originalKey) setTargetKey(selectedAsset.originalKey);
+  }, [songId, assetId, workspace]);
 
   const runAction = async (label: string, action: () => Promise<unknown>, success: string) => {
     setBusy(label); setError(""); setNotice("");
@@ -241,7 +260,7 @@ export function MusicPrepPage({ role }: { role: string }) {
           </select>
         </label>
       </div>
-      <p className="music-muted">Planning Center currently supplies the service song and arrangement references, but this sync does not import a verified arrangement key. The original intro key must be confirmed for each asset; the target key is selected here.</p>
+      <p className="music-muted">The target key defaults to the selected song’s Planning Center arrangement key when available. Confirm the original intro key separately for each MP3; pitch shifting preserves the original mode.</p>
       <button className="button button-dark" disabled={!canProduce || !!busy || !selectedSong || !selectedAsset || !selectedAsset.deviceOnline} onClick={() => void createPreview()}>
         <AudioLines size={15}/>{busy === "create-job" ? "Queueing…" : "Generate preview"}
       </button>
