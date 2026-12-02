@@ -112,7 +112,7 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     const assets = request.body?.assets;
     if (!Array.isArray(assets) || assets.length > 500) return reply.code(400).send({ error: "Provide up to 500 discovered MP3 assets." });
     const now = new Date().toISOString();
-    const upsert = db.prepare("INSERT INTO music_assets (id, device_id, agent_asset_id, display_name, file_sha256, size_bytes, duration_seconds, sample_rate, channels, master_ready, last_seen_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(device_id, agent_asset_id) DO UPDATE SET display_name=excluded.display_name, file_sha256=excluded.file_sha256, size_bytes=excluded.size_bytes, duration_seconds=excluded.duration_seconds, sample_rate=excluded.sample_rate, channels=excluded.channels, master_ready=excluded.master_ready, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at");
+    const upsert = db.prepare("INSERT INTO music_assets (id, device_id, agent_asset_id, display_name, file_sha256, size_bytes, duration_seconds, sample_rate, channels, master_ready, asset_integrity_ok, last_seen_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(device_id, agent_asset_id) DO UPDATE SET display_name=excluded.display_name, file_sha256=excluded.file_sha256, size_bytes=excluded.size_bytes, duration_seconds=excluded.duration_seconds, sample_rate=excluded.sample_rate, channels=excluded.channels, master_ready=excluded.master_ready, asset_integrity_ok=excluded.asset_integrity_ok, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at");
     const sync = db.transaction(() => {
       for (const raw of assets) {
         if (!raw || typeof raw !== "object") continue;
@@ -124,13 +124,14 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
         const durationSeconds = typeof row.durationSeconds === "number" ? row.durationSeconds : Number.NaN;
         const sampleRate = typeof row.sampleRate === "number" ? row.sampleRate : Number.NaN;
         const channels = typeof row.channels === "number" ? row.channels : Number.NaN;
+        const assetIntegrityOk = row.assetIntegrityOk !== false ? 1 : 0;
         if (!/^[a-f0-9]{20}$/i.test(assetId) || !name || !isHash(fileSha) ||
             !Number.isSafeInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > 2_000_000_000 ||
             !Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 3600 ||
             !Number.isInteger(sampleRate) || sampleRate < 8000 || ![1, 2].includes(channels)) continue;
         const existing = db.prepare("SELECT id FROM music_assets WHERE device_id = ? AND agent_asset_id = ?")
           .get(device.id, assetId) as { id: string } | undefined;
-        upsert.run(existing?.id ?? randomUUID(), device.id, assetId, name, fileSha, sizeBytes, durationSeconds, sampleRate, channels, row.masterReady === true ? 1 : 0, now, now, now);
+        upsert.run(existing?.id ?? randomUUID(), device.id, assetId, name, fileSha, sizeBytes, durationSeconds, sampleRate, channels, row.masterReady === true ? 1 : 0, assetIntegrityOk, now, now, now);
       }
     });
     sync();
@@ -140,13 +141,13 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
 
   app.get("/api/v1/music-prep/assets", async (request, reply) => {
     if (!options.requireOperator(request, reply)) return;
-    const rows = db.prepare("SELECT a.id, a.display_name AS displayName, a.file_sha256 AS fileSha256, a.size_bytes AS sizeBytes, a.duration_seconds AS durationSeconds, a.sample_rate AS sampleRate, a.channels, a.master_ready AS masterReady, a.original_key AS originalKey, a.key_confirmed AS keyConfirmed, a.registered, a.last_seen_at AS lastSeenAt, d.id AS deviceId, d.name AS deviceName, d.last_seen_at AS deviceLastSeenAt, d.revoked_at AS deviceRevokedAt FROM music_assets a JOIN music_devices d ON d.id = a.device_id ORDER BY a.display_name COLLATE NOCASE").all() as Array<Record<string, unknown>>;
-    return { assets: rows.map((row) => ({ ...row, masterReady: row.masterReady === 1, keyConfirmed: row.keyConfirmed === 1, registered: row.registered === 1, deviceOnline: !row.deviceRevokedAt && Boolean(row.deviceLastSeenAt) && Date.now() - Date.parse(String(row.deviceLastSeenAt)) <= 45_000, assetPresent: Boolean(row.lastSeenAt) && Date.now() - Date.parse(String(row.lastSeenAt)) <= 120_000 })) };
+    const rows = db.prepare("SELECT a.id, a.display_name AS displayName, a.file_sha256 AS fileSha256, a.size_bytes AS sizeBytes, a.duration_seconds AS durationSeconds, a.sample_rate AS sampleRate, a.channels, a.master_ready AS masterReady, a.asset_integrity_ok AS assetIntegrityOk, a.original_key AS originalKey, a.key_confirmed AS keyConfirmed, a.registered, a.last_seen_at AS lastSeenAt, d.id AS deviceId, d.name AS deviceName, d.last_seen_at AS deviceLastSeenAt, d.revoked_at AS deviceRevokedAt FROM music_assets a JOIN music_devices d ON d.id = a.device_id ORDER BY a.display_name COLLATE NOCASE").all() as Array<Record<string, unknown>>;
+    return { assets: rows.map((row) => ({ ...row, masterReady: row.masterReady === 1, assetIntegrityOk: row.assetIntegrityOk === 1, keyConfirmed: row.keyConfirmed === 1, registered: row.registered === 1, deviceOnline: !row.deviceRevokedAt && Boolean(row.deviceLastSeenAt) && Date.now() - Date.parse(String(row.deviceLastSeenAt)) <= 45_000, assetPresent: Boolean(row.lastSeenAt) && Date.now() - Date.parse(String(row.lastSeenAt)) <= 120_000 })) };
   });
 
   app.post<{ Params: { assetId: string } }>("/api/v1/music-prep/assets/:assetId/register", async (request, reply) => {
     if (!options.requireProductionOperator(request, reply)) return;
-    const result = db.prepare("UPDATE music_assets SET registered = 1, updated_at = ? WHERE id = ? AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)").run(new Date().toISOString(), request.params.assetId, new Date(Date.now() - 120_000).toISOString());
+    const result = db.prepare("UPDATE music_assets SET registered = 1, updated_at = ? WHERE id = ? AND last_seen_at >= ? AND asset_integrity_ok = 1 AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)").run(new Date().toISOString(), request.params.assetId, new Date(Date.now() - 120_000).toISOString());
     if (!result.changes) return reply.code(404).send({ error: "Music asset not found." });
     return { registered: true };
   });
@@ -155,7 +156,7 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     if (!options.requireProductionOperator(request, reply)) return;
     const key = request.body?.originalKey;
     if (typeof key !== "string" || !KEYS.has(key)) return reply.code(400).send({ error: "Choose a supported musical key." });
-    const result = db.prepare("UPDATE music_assets SET original_key = ?, key_confirmed = 1, updated_at = ? WHERE id = ? AND registered = 1 AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)")
+    const result = db.prepare("UPDATE music_assets SET original_key = ?, key_confirmed = 1, updated_at = ? WHERE id = ? AND registered = 1 AND last_seen_at >= ? AND asset_integrity_ok = 1 AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)")
       .run(key, new Date().toISOString(), request.params.assetId, new Date(Date.now() - 120_000).toISOString());
     if (!result.changes) return reply.code(404).send({ error: "Registered music asset not found." });
     return { saved: true, originalKey: key, keyConfirmed: true };
@@ -163,7 +164,7 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
 
   app.post<{ Params: { assetId: string } }>("/api/v1/music-prep/assets/:assetId/protect-master", async (request, reply) => {
     const operator = options.requireProductionOperator(request, reply); if (!operator) return;
-    const asset = db.prepare("SELECT id, master_ready AS masterReady FROM music_assets WHERE id = ? AND registered = 1 AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)")
+    const asset = db.prepare("SELECT id, master_ready AS masterReady FROM music_assets WHERE id = ? AND registered = 1 AND last_seen_at >= ? AND asset_integrity_ok = 1 AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)")
       .get(request.params.assetId, new Date(Date.now() - 120_000).toISOString()) as { id: string; masterReady: number } | undefined;
     if (!asset) return reply.code(404).send({ error: "Registered music asset not found." });
     if (asset.masterReady) return reply.code(409).send({ error: "This asset already has a protected original master." });
@@ -185,10 +186,11 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
       .get(body.serviceItemId, body.serviceId) as { id: string; itemType: string } | undefined;
     if (!item) return reply.code(404).send({ error: "The selected song does not belong to this Planning Center service." });
     if (item.itemType.toLowerCase() !== "song") return reply.code(400).send({ error: "Music Prep can only target a song rundown item." });
-    const asset = db.prepare("SELECT id, device_id AS deviceId, original_key AS originalKey, key_confirmed AS keyConfirmed, master_ready AS masterReady, registered, last_seen_at AS lastSeenAt FROM music_assets WHERE id = ?")
-      .get(body.assetId) as { id: string; deviceId: string; originalKey: string | null; keyConfirmed: number; masterReady: number; registered: number; lastSeenAt: string } | undefined;
+    const asset = db.prepare("SELECT id, device_id AS deviceId, original_key AS originalKey, key_confirmed AS keyConfirmed, master_ready AS masterReady, asset_integrity_ok AS assetIntegrityOk, registered, last_seen_at AS lastSeenAt FROM music_assets WHERE id = ?")
+      .get(body.assetId) as { id: string; deviceId: string; originalKey: string | null; keyConfirmed: number; masterReady: number; assetIntegrityOk: number; registered: number; lastSeenAt: string } | undefined;
     if (!asset || asset.registered !== 1) return reply.code(404).send({ error: "Registered music asset not found." });
     if (Date.now() - Date.parse(asset.lastSeenAt) > 120_000) return reply.code(409).send({ error: "The MP3 asset is no longer present on the Mac mini." });
+    if (asset.assetIntegrityOk !== 1) return reply.code(409).send({ error: "The ProPresenter MP3 differs from its protected master history. Inspect and recover the asset before transposing." });
     if (!asset.masterReady) return reply.code(409).send({ error: "Protect the original master before creating a transpose job." });
     if (!asset.originalKey || asset.keyConfirmed !== 1) return reply.code(409).send({ error: "Confirm the original key for this asset before transposing." });
     const device = db.prepare("SELECT id, last_seen_at AS lastSeenAt FROM music_devices WHERE id = ? AND revoked_at IS NULL").get(asset.deviceId) as { id: string; lastSeenAt: string | null } | undefined;
