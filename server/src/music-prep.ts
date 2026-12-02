@@ -185,8 +185,8 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     if (typeof body.serviceId !== "string" || typeof body.serviceItemId !== "string" || typeof body.assetId !== "string" || typeof body.targetKey !== "string" || !KEYS.has(body.targetKey)) {
       return reply.code(400).send({ error: "Select a service song, registered MP3 asset and valid target key." });
     }
-    const item = db.prepare("SELECT i.id, i.item_type AS itemType FROM church_service_items i JOIN church_services s ON s.id = i.service_id WHERE i.id = ? AND i.service_id = ? AND s.source = 'planning_center'")
-      .get(body.serviceItemId, body.serviceId) as { id: string; itemType: string } | undefined;
+    const item = db.prepare("SELECT i.id, i.title, i.external_id AS externalId, i.item_type AS itemType FROM church_service_items i JOIN church_services s ON s.id = i.service_id WHERE i.id = ? AND i.service_id = ? AND s.source = 'planning_center'")
+      .get(body.serviceItemId, body.serviceId) as { id: string; title: string; externalId: string | null; itemType: string } | undefined;
     if (!item) return reply.code(404).send({ error: "The selected song does not belong to this Planning Center service." });
     if (item.itemType.toLowerCase() !== "song") return reply.code(400).send({ error: "Music Prep can only target a song rundown item." });
     const asset = db.prepare("SELECT id, device_id AS deviceId, original_key AS originalKey, key_confirmed AS keyConfirmed, master_ready AS masterReady, asset_integrity_ok AS assetIntegrityOk, registered, last_seen_at AS lastSeenAt FROM music_assets WHERE id = ?")
@@ -203,8 +203,8 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     }
     const semitones = shiftBetween(asset.originalKey, body.targetKey);
     const now = new Date().toISOString(), id = randomUUID();
-    db.prepare("INSERT INTO music_jobs (id, service_id, service_item_id, asset_id, action, status, source_key, target_key, semitones, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'transpose', 'queued', ?, ?, ?, ?, ?, ?)")
-      .run(id, body.serviceId, body.serviceItemId, asset.id, asset.originalKey, body.targetKey, semitones, operator.id, now, now);
+    db.prepare("INSERT INTO music_jobs (id, service_id, service_item_id, service_item_external_id, song_title, asset_id, action, status, source_key, target_key, semitones, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'transpose', 'queued', ?, ?, ?, ?, ?, ?)")
+      .run(id, body.serviceId, body.serviceItemId, item.externalId, item.title, asset.id, asset.originalKey, body.targetKey, semitones, operator.id, now, now);
     db.prepare("INSERT INTO music_job_events (id, job_id, actor_type, actor_id, event_type, message, created_at) VALUES (?, ?, 'operator', ?, 'queued', ?, ?)")
       .run(randomUUID(), id, operator.id, asset.originalKey + " to " + body.targetKey + " (" + (semitones >= 0 ? "+" : "") + semitones + " semitones)", now);
     return reply.code(201).send({ jobId: id, status: "queued", sourceKey: asset.originalKey, targetKey: body.targetKey, semitones });
@@ -223,7 +223,7 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
 
   app.get("/api/v1/music-prep/jobs", async (request, reply) => {
     if (!options.requireOperator(request, reply)) return;
-    const jobs = db.prepare("SELECT j.id, j.action, j.status, j.source_key AS sourceKey, j.target_key AS targetKey, j.semitones, j.error, j.created_at AS createdAt, j.updated_at AS updatedAt, j.completed_at AS completedAt, j.preview_storage_key AS previewStorageKey, j.service_id AS serviceId, j.service_item_id AS serviceItemId, s.title AS serviceTitle, i.title AS songTitle, a.display_name AS assetName FROM music_jobs j LEFT JOIN church_services s ON s.id = j.service_id LEFT JOIN church_service_items i ON i.id = j.service_item_id JOIN music_assets a ON a.id = j.asset_id ORDER BY j.created_at DESC LIMIT 50").all() as Array<Record<string, unknown>>;
+    const jobs = db.prepare("SELECT j.id, j.action, j.status, j.source_key AS sourceKey, j.target_key AS targetKey, j.semitones, j.error, j.created_at AS createdAt, j.updated_at AS updatedAt, j.completed_at AS completedAt, j.preview_storage_key AS previewStorageKey, j.service_id AS serviceId, j.service_item_id AS serviceItemId, service_item_external_id AS serviceItemExternalId, s.title AS serviceTitle, COALESCE(j.song_title, i.title) AS songTitle, a.display_name AS assetName FROM music_jobs j LEFT JOIN church_services s ON s.id = j.service_id LEFT JOIN church_service_items i ON i.id = j.service_item_id JOIN music_assets a ON a.id = j.asset_id ORDER BY j.created_at DESC LIMIT 50").all() as Array<Record<string, unknown>>;
     return { jobs: jobs.map(({ previewStorageKey, ...job }) => ({ ...job, hasPreview: Boolean(previewStorageKey) })) };
   });
 
