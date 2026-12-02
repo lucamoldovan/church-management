@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -45,10 +45,6 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
   const db = options.database;
   const previewDirectory = options.previewDirectory ?? process.env.MUSIC_PREVIEW_DIRECTORY ?? "data/music-previews";
   const codeHash = (code: string) => createHmac("sha256", options.pairingSecret).update(code).digest("hex");
-  const equal = (a: string, b: string) => {
-    const left = Buffer.from(a), right = Buffer.from(b);
-    return left.length === right.length && timingSafeEqual(left, right);
-  };
   const authenticate = (request: FastifyRequest, reply: FastifyReply): { id: string } | null => {
     const header = request.headers.authorization ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
