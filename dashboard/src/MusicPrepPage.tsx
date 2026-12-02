@@ -208,7 +208,7 @@ export function MusicPrepPage({ role }: { role: string }) {
         <div className="music-asset-main">
           <strong>{asset.displayName}</strong>
           <small>{asset.deviceName} · {(asset.sizeBytes / 1024 / 1024).toFixed(1)} MB · {Math.round(asset.durationSeconds)} sec · {asset.channels} channel(s)</small>
-          <small>SHA-256 {asset.fileSha256.slice(0, 16)}… · {asset.deviceOnline ? "Mac online" : "Mac offline"}</small>
+          <small>SHA-256 {asset.fileSha256.slice(0, 16)}… · {asset.deviceOnline ? (asset.assetPresent ? "File present · Mac online" : "File not recently scanned") : "Mac offline"}</small>
         </div>
         <div className="music-asset-state">
           {asset.registered ? <span className="source-pill source-active">Registered</span> : <span className="source-pill">Discovered</span>}
@@ -216,8 +216,8 @@ export function MusicPrepPage({ role }: { role: string }) {
           {asset.keyConfirmed && <span className="source-pill source-active">{asset.originalKey}</span>}
         </div>
         <div className="music-asset-actions">
-          {!asset.registered && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline} onClick={() => void runAction("register", () => registerMusicAsset(asset.id), "MP3 asset registered.")}>Register</button>}
-          {asset.registered && !asset.masterReady && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline} onClick={() => {
+          {!asset.registered && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent} onClick={() => void runAction("register", () => registerMusicAsset(asset.id), "MP3 asset registered.")}>Register</button>}
+          {asset.registered && !asset.masterReady && canProduce && <button className="button button-secondary" disabled={!!busy || !asset.deviceOnline || !asset.assetPresent} onClick={() => {
             if (window.confirm("Protect the current MP3 as the permanent original master? Only do this if it is the untouched original intro.")) {
               void runAction("protect", () => protectMusicAssetMaster(asset.id), "Original master protection job queued.");
             }
@@ -251,7 +251,7 @@ export function MusicPrepPage({ role }: { role: string }) {
         <label>ProPresenter intro asset
           <select value={assetId} onChange={(event) => setAssetId(event.target.value)}>
             <option value="">Choose a registered asset</option>
-            {assets.filter((asset) => asset.registered && asset.masterReady && asset.keyConfirmed && asset.deviceOnline).map((asset) => <option key={asset.id} value={asset.id}>{asset.displayName} · {asset.originalKey}</option>)}
+            {assets.filter((asset) => asset.registered && asset.masterReady && asset.keyConfirmed && asset.deviceOnline && asset.assetPresent).map((asset) => <option key={asset.id} value={asset.id}>{asset.displayName} · {asset.originalKey}</option>)}
           </select>
         </label>
         <label>Target key
