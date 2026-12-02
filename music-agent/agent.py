@@ -149,7 +149,12 @@ def scan_assets(config: dict[str, Any]) -> list[dict[str, Any]]:
             integrity_ok = True
             if master.exists():
                 try:
-                    integrity_ok = bool(manifest) and sha256_file(path) == expected_asset_hash(manifest)
+                    if not manifest:
+                        integrity_ok = False
+                    else:
+                        recovery_message = recover_pending_transaction(path, manifest)
+                        integrity_ok = not (recovery_message and "needs attention" in recovery_message)
+                        integrity_ok = integrity_ok and sha256_file(path) == expected_asset_hash(manifest)
                 except (OSError, ValueError, KeyError):
                     integrity_ok = False
             discovered.append({
