@@ -739,7 +739,7 @@ test("schema 10 removes previously cached Planning Center profile fields", () =>
     legacy.pragma("user_version = 9");
     legacy.close();
 
-    const migrated = openDatabase(databasePath);
+    const migrated = openDatabase(databasePath, { allowEmptyDatabase: true });
     try {
       const person = migrated.prepare("SELECT display_name, photo_url, raw_json FROM service_people WHERE id = ?")
         .get("person-local") as { display_name: string; photo_url: string | null; raw_json: string };
