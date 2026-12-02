@@ -1448,3 +1448,102 @@ test("ProPresenter does not guess when a song title is duplicated in the rundown
     await app.close();
   }
 });
+
+
+test("Music Prep pairing issues a one-time credential and authenticates the local agent", async () => {
+  const app = createTestApp();
+  try {
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/setup",
+      payload: { setupKey: "test-setup-key", username: "admin", password: "a-very-long-test-password" },
+    });
+    assert.equal(setup.statusCode, 201);
+    const cookie = String(setup.headers["set-cookie"]).split(";")[0];
+    const headers = { cookie };
+
+    const pairing = await app.inject({ method: "POST", url: "/api/v1/music-prep/pairing-codes", headers });
+    assert.equal(pairing.statusCode, 201);
+    const code = pairing.json().code as string;
+    assert.match(code, /^\d{12}$/);
+
+    const paired = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/pair",
+      payload: { code, deviceName: "ProPresenter Mac mini", platform: "macOS", version: "test" },
+    });
+    assert.equal(paired.statusCode, 201);
+    const credential = paired.json();
+    assert.equal(typeof credential.deviceToken, "string");
+
+    const reused = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/pair",
+      payload: { code, deviceName: "Second attempt" },
+    });
+    assert.equal(reused.statusCode, 403);
+
+    const heartbeat = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/heartbeat",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: { version: "test" },
+    });
+    assert.equal(heartbeat.statusCode, 200);
+
+    const synced = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/assets/sync",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: { assets: [{
+        agentAssetId: "a".repeat(20),
+        displayName: "intro sound.mp3",
+        fileSha256: "b".repeat(64),
+        sizeBytes: 12000,
+        durationSeconds: 30,
+        sampleRate: 44100,
+        channels: 2,
+        masterReady: false,
+      }] },
+    });
+    assert.equal(synced.statusCode, 200);
+
+    const listed = await app.inject({ method: "GET", url: "/api/v1/music-prep/assets", headers });
+    assert.equal(listed.statusCode, 200);
+    assert.equal(listed.json().assets.length, 1);
+    assert.equal(listed.json().assets[0].displayName, "intro sound.mp3");
+    assert.equal(listed.json().assets[0].registered, false);
+
+    const registered = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-prep/assets/" + listed.json().assets[0].id + "/register",
+      headers,
+    });
+    assert.equal(registered.statusCode, 200);
+    const protectedMaster = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-prep/assets/" + listed.json().assets[0].id + "/protect-master",
+      headers,
+    });
+    assert.equal(protectedMaster.statusCode, 201);
+
+    const claimed = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/jobs/claim",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: {},
+    });
+    assert.equal(claimed.statusCode, 200);
+    assert.equal(claimed.json().job.phase, "protect_master");
+
+    const completed = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/jobs/" + protectedMaster.json().jobId + "/complete",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: {},
+    });
+    assert.equal(completed.statusCode, 200);
+  } finally {
+    await app.close();
+  }
+});
