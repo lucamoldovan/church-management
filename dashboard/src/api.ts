@@ -444,7 +444,7 @@ export interface MusicPrepDevice {
 export interface MusicPrepAsset {
   id: string; displayName: string; fileSha256: string; sizeBytes: number;
   durationSeconds: number; sampleRate: number; channels: number;
-  masterReady: boolean; originalKey: string | null; keyConfirmed: boolean;
+  masterReady: boolean; assetIntegrityOk: boolean; originalKey: string | null; keyConfirmed: boolean;
   registered: boolean; lastSeenAt: string; deviceId: string; deviceName: string; deviceOnline: boolean; assetPresent: boolean;
 }
 export interface MusicPrepJob {
