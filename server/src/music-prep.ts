@@ -136,12 +136,12 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
   app.get("/api/v1/music-prep/assets", async (request, reply) => {
     if (!options.requireOperator(request, reply)) return;
     const rows = db.prepare("SELECT a.id, a.display_name AS displayName, a.file_sha256 AS fileSha256, a.size_bytes AS sizeBytes, a.duration_seconds AS durationSeconds, a.sample_rate AS sampleRate, a.channels, a.master_ready AS masterReady, a.original_key AS originalKey, a.key_confirmed AS keyConfirmed, a.registered, a.last_seen_at AS lastSeenAt, d.id AS deviceId, d.name AS deviceName, d.last_seen_at AS deviceLastSeenAt, d.revoked_at AS deviceRevokedAt FROM music_assets a JOIN music_devices d ON d.id = a.device_id ORDER BY a.display_name COLLATE NOCASE").all() as Array<Record<string, unknown>>;
-    return { assets: rows.map((row) => ({ ...row, masterReady: row.masterReady === 1, keyConfirmed: row.keyConfirmed === 1, registered: row.registered === 1, deviceOnline: !row.deviceRevokedAt && Boolean(row.deviceLastSeenAt) && Date.now() - Date.parse(String(row.deviceLastSeenAt)) <= 45_000 })) };
+    return { assets: rows.map((row) => ({ ...row, masterReady: row.masterReady === 1, keyConfirmed: row.keyConfirmed === 1, registered: row.registered === 1, deviceOnline: !row.deviceRevokedAt && Boolean(row.deviceLastSeenAt) && Date.now() - Date.parse(String(row.deviceLastSeenAt)) <= 45_000, assetPresent: Boolean(row.lastSeenAt) && Date.now() - Date.parse(String(row.lastSeenAt)) <= 120_000 })) };
   });
 
   app.post<{ Params: { assetId: string } }>("/api/v1/music-prep/assets/:assetId/register", async (request, reply) => {
     if (!options.requireProductionOperator(request, reply)) return;
-    const result = db.prepare("UPDATE music_assets SET registered = 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), request.params.assetId);
+    const result = db.prepare("UPDATE music_assets SET registered = 1, updated_at = ? WHERE id = ? AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)").run(new Date().toISOString(), new Date(Date.now() - 120_000).toISOString(), request.params.assetId);
     if (!result.changes) return reply.code(404).send({ error: "Music asset not found." });
     return { registered: true };
   });
@@ -158,8 +158,8 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
 
   app.post<{ Params: { assetId: string } }>("/api/v1/music-prep/assets/:assetId/protect-master", async (request, reply) => {
     const operator = options.requireProductionOperator(request, reply); if (!operator) return;
-    const asset = db.prepare("SELECT id, master_ready AS masterReady FROM music_assets WHERE id = ? AND registered = 1")
-      .get(request.params.assetId) as { id: string; masterReady: number } | undefined;
+    const asset = db.prepare("SELECT id, master_ready AS masterReady FROM music_assets WHERE id = ? AND registered = 1 AND last_seen_at >= ? AND EXISTS (SELECT 1 FROM music_devices d WHERE d.id = music_assets.device_id AND d.revoked_at IS NULL)")
+      .get(request.params.assetId, new Date(Date.now() - 120_000).toISOString()) as { id: string; masterReady: number } | undefined;
     if (!asset) return reply.code(404).send({ error: "Registered music asset not found." });
     if (asset.masterReady) return reply.code(409).send({ error: "This asset already has a protected original master." });
     const now = new Date().toISOString(), id = randomUUID();
