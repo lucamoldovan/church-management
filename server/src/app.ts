@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { openDatabase, type VeyraDatabase } from "./database.js";
 import { createSession, hashPassword, SESSION_COOKIE, SESSION_TTL, hashSessionToken, verifyPassword } from "./security.js";
 import type { ShureSlxdMonitor } from "./shure-slxd.js";
+import { registerMusicPrepRoutes } from "./music-prep.js";
 
 interface BuildAppOptions {
   databasePath?: string;
@@ -1165,6 +1166,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     return operator;
   };
 
+  registerMusicPrepRoutes(app, {
+    database,
+    pairingSecret,
+    hashToken: hashSessionToken,
+    requireOperator,
+    requireAdmin,
+    requireProductionOperator,
+  });
+
   app.get("/api/v1/church/overview", async (request, reply) => {
     if (!requireOperator(request, reply)) return;
     const staff = database.prepare("SELECT COUNT(*) AS count FROM operators WHERE active = 1").get() as { count: number };
@@ -1272,7 +1282,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const items = database.prepare("SELECT id, position, title, item_type AS itemType, duration_seconds AS durationSeconds, assigned_to AS assignedTo, notes, song_external_id AS songExternalId, arrangement_external_id AS arrangementExternalId, service_position AS servicePosition FROM church_service_items WHERE service_id = ? ORDER BY position ASC, title COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
     const itemAssignments = database.prepare("SELECT ia.id, ia.item_id AS itemId, ia.assignable_type AS assignableType, ia.assignable_external_id AS assignableExternalId, COALESCE(p.display_name, pos.name, ia.display_name) AS displayName FROM service_item_assignments ia LEFT JOIN service_people p ON p.id = ia.person_id LEFT JOIN service_positions pos ON pos.id = ia.position_id JOIN church_service_items i ON i.id = ia.item_id WHERE i.service_id = ? ORDER BY displayName COLLATE NOCASE").all(request.params.serviceId);
     const teams = database.prepare("SELECT t.id, t.external_id AS externalId, t.name, t.sequence FROM service_plan_teams pt JOIN service_teams t ON t.id = pt.team_id WHERE pt.service_id = ? ORDER BY pt.position, t.sequence, t.name COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
-    const teamLeaders = database.prepare("SELECT tl.team_id AS teamId, p.display_name AS personName FROM service_team_leaders tl JOIN service_people p ON p.id = tl.person_id ORDER BY p.display_name COLLATE NOCASE").all() as Array<{ teamId: string; personName: string }>;
+    const teamLeaders = database.prepare("SELECT tl.team_id AS teamId, p.display_name AS personName FROM service_team_leaders tl JOIN service_people p ON p.id = tl.person_id WHERE tl.team_id IN (SELECT team_id FROM service_plan_teams WHERE service_id = ?) ORDER BY p.display_name COLLATE NOCASE").all(request.params.serviceId) as Array<{ teamId: string; personName: string }>;
     const assignments = database.prepare("SELECT a.id, a.person_id AS personId, p.display_name AS personName, a.team_id AS teamId, t.name AS teamName, a.position_id AS positionId, COALESCE(pos.name, a.position_name) AS positionName, a.status, a.notes, (SELECT group_concat(pt.name, ', ') FROM service_assignment_times sat JOIN service_plan_times pt ON pt.id = sat.plan_time_id WHERE sat.assignment_id = a.id) AS serviceTimes FROM service_plan_assignments a JOIN service_people p ON p.id = a.person_id LEFT JOIN service_teams t ON t.id = a.team_id LEFT JOIN service_positions pos ON pos.id = a.position_id WHERE a.service_id = ? ORDER BY t.sequence, t.name COLLATE NOCASE, COALESCE(pos.sequence, 9999), positionName COLLATE NOCASE, p.display_name COLLATE NOCASE").all(request.params.serviceId);
     const times = database.prepare("SELECT id, external_id AS externalId, name, starts_at AS startsAt, ends_at AS endsAt, time_type AS timeType FROM service_plan_times WHERE service_id = ? ORDER BY starts_at, name").all(request.params.serviceId);
     const live = database.prepare("SELECT matched_item_id AS matchedItemId, match_method AS matchMethod, presentation_name AS presentationName, current_slide_text AS currentSlideText, current_slide_uuid AS currentSlideUuid, connected, observed_at AS observedAt, stale_at AS staleAt, message FROM service_live_state WHERE service_id = ?").get(request.params.serviceId) ?? null;
@@ -1527,11 +1537,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }
   });
 
+  let planningCenterSyncInProgress = false;
+
   app.post("/api/v1/integrations/planning-center/sync", async (request, reply) => {
     if (!requireAdmin(request, reply)) return;
     const appId = process.env.PLANNING_CENTER_APP_ID?.trim();
     const secret = process.env.PLANNING_CENTER_SECRET?.trim();
     if (!appId || !secret) return reply.code(409).send({ error: "Configure Planning Center credentials on the local server first" });
+    if (planningCenterSyncInProgress) return reply.code(409).send({ error: "A Planning Center sync is already running. Wait for it to finish." });
+    planningCenterSyncInProgress = true;
     const headers = {
       Authorization: "Basic " + Buffer.from(appId + ":" + secret).toString("base64"),
       Accept: "application/json",
@@ -1856,6 +1870,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     } catch (error) {
       request.log.error({ err: error }, "Planning Center sync failed");
       return reply.code(502).send({ error: error instanceof Error ? error.message : "Planning Center sync failed" });
+    } finally {
+      planningCenterSyncInProgress = false;
     }
   });
 
