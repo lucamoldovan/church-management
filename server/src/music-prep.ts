@@ -280,13 +280,13 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     const device = authenticate(request, reply); if (!device) return;
     const body = request.body ?? {};
     if (body.outputSha256 !== undefined && !isHash(body.outputSha256)) return reply.code(400).send({ error: "Invalid output hash." });
-    const job = db.prepare("SELECT action, status, asset_id AS assetId FROM music_jobs WHERE id = ? AND claimed_by = ?").get(request.params.jobId, device.id) as { action: string; status: string; assetId: string } | undefined;
+    const job = db.prepare("SELECT action, status, asset_id AS assetId, preview_sha256 AS previewSha256 FROM music_jobs WHERE id = ? AND claimed_by = ?").get(request.params.jobId, device.id) as { action: string; status: string; assetId: string; previewSha256: string | null } | undefined;
     if (!job) return reply.code(404).send({ error: "Claimed music job not found." });
     const now = new Date().toISOString();
     const finish = db.transaction(() => {
       if (job.status === "processing_master" && job.action === "protect_master") {
         db.prepare("UPDATE music_assets SET master_ready = 1, updated_at = ? WHERE id = ?").run(now, job.assetId);
-      } else if (job.status === "processing_replace" && job.action === "transpose" && isHash(body.outputSha256)) {
+      } else if (job.status === "processing_replace" && job.action === "transpose" && isHash(body.outputSha256) && job.previewSha256 === body.outputSha256) {
         db.prepare("UPDATE music_assets SET file_sha256 = ?, updated_at = ? WHERE id = ?").run(body.outputSha256, now, job.assetId);
       } else return false;
       db.prepare("UPDATE music_jobs SET status = 'completed', output_sha256 = ?, completed_at = ?, updated_at = ? WHERE id = ?").run(isHash(body.outputSha256) ? body.outputSha256 : null, now, now, request.params.jobId);
