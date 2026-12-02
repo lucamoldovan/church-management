@@ -69,6 +69,7 @@ jobs:
           bash -n receiver/scripts/veyra-display-setup.sh
           bash -n receiver/scripts/veyra-session-start.sh
           bash -n deploy/enable-server-autostart.sh
+          bash -n deploy/upgrade-in-place.sh
           bash -n receiver/tests/test-autostart.sh
       - name: Lint shell scripts
         run: |
@@ -76,6 +77,7 @@ jobs:
           shellcheck receiver/scripts/veyra-display-setup.sh
           shellcheck receiver/scripts/veyra-session-start.sh
           shellcheck deploy/enable-server-autostart.sh
+          shellcheck deploy/upgrade-in-place.sh
           shellcheck receiver/tests/test-autostart.sh
       - name: Test safe display-mode selection
         run: bash receiver/tests/test-autostart.sh
