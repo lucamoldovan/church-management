@@ -1688,6 +1688,8 @@ test("schema 10 production data migrates in place to schema 14 without losing ex
     fixture.pragma("foreign_keys = ON");
     fixture.exec(`
       CREATE TABLE operators (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, operator_id TEXT NOT NULL REFERENCES operators(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE pairing_codes (id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL REFERENCES operators(id) ON DELETE CASCADE, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL);
       CREATE TABLE church_services (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE church_service_items (id TEXT PRIMARY KEY, service_id TEXT NOT NULL REFERENCES church_services(id) ON DELETE CASCADE, title TEXT NOT NULL, item_type TEXT NOT NULL, external_id TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, device_token_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL, software_version TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -1695,6 +1697,8 @@ test("schema 10 production data migrates in place to schema 14 without losing ex
       CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE playlist_items (id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL REFERENCES playlists(id), media_id TEXT NOT NULL REFERENCES media_assets(id), position INTEGER NOT NULL, duration_seconds INTEGER NOT NULL, UNIQUE(playlist_id, position));
       INSERT INTO operators VALUES ('operator-1', 'admin', 'existing-password-hash', '2026-01-01T00:00:00Z');
+      INSERT INTO sessions VALUES ('session-1', 'operator-1', 'existing-session-hash', '2099-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO pairing_codes VALUES ('pair-1', 'existing-pairing-hash', 'operator-1', '2099-01-01T00:00:00Z', NULL, '2026-01-01T00:00:00Z');
       INSERT INTO church_services VALUES ('service-1', 'Existing Sunday Service', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
       INSERT INTO church_service_items VALUES ('item-1', 'service-1', 'Existing Song', 'song', 'plan-1:item-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
       INSERT INTO devices VALUES ('receiver-1', 'Main Display', 'existing-device-token-hash', 'linux', '1.0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
@@ -1711,6 +1715,8 @@ test("schema 10 production data migrates in place to schema 14 without losing ex
   try {
     assert.equal(migrated.pragma("user_version", { simple: true }), 14);
     assert.equal((migrated.prepare("SELECT password_hash FROM operators WHERE id = 'operator-1'").get() as { password_hash: string }).password_hash, "existing-password-hash");
+    assert.equal((migrated.prepare("SELECT token_hash FROM sessions WHERE id = 'session-1'").get() as { token_hash: string }).token_hash, "existing-session-hash");
+    assert.equal((migrated.prepare("SELECT code_hash FROM pairing_codes WHERE id = 'pair-1'").get() as { code_hash: string }).code_hash, "existing-pairing-hash");
     assert.equal((migrated.prepare("SELECT title FROM church_services WHERE id = 'service-1'").get() as { title: string }).title, "Existing Sunday Service");
     assert.equal((migrated.prepare("SELECT external_id FROM church_service_items WHERE id = 'item-1'").get() as { external_id: string }).external_id, "plan-1:item-1");
     assert.equal((migrated.prepare("SELECT name FROM devices WHERE id = 'receiver-1'").get() as { name: string }).name, "Main Display");
