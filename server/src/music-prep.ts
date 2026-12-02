@@ -74,7 +74,7 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     const code = randomInt(0, 1_000_000_000_000).toString().padStart(12, "0");
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
-    db.prepare("DELETE FROM music_pairing_codes WHERE expires_at <= ? OR used_at IS NOT NULL").run(now.toISOString());
+    db.prepare("DELETE FROM music_pairing_codes").run();
     db.prepare("INSERT INTO music_pairing_codes (id, code_hash, created_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(randomUUID(), codeHash(code), operator.id, expiresAt, now.toISOString());
     return reply.code(201).send({ code, expiresAt });
