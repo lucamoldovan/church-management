@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 
 export type VeyraDatabase = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 11;
+const CURRENT_SCHEMA_VERSION = 12;
 
 export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite"): VeyraDatabase {
   const resolvedPath = databasePath === ":memory:" ? databasePath : resolve(databasePath);
@@ -379,6 +379,15 @@ export function openDatabase(databasePath = process.env.VEYRA_DATABASE_PATH ?? "
         "CREATE INDEX IF NOT EXISTS music_job_events_job_idx ON music_job_events(job_id, created_at);"
       );
       database.pragma("user_version = 11");
+    }
+
+    if (currentVersion < 12) {
+      const itemColumns = new Set((database.pragma("table_info(church_service_items)") as Array<{ name: string }>).map((column) => column.name));
+      if (!itemColumns.has("song_key")) database.exec("ALTER TABLE church_service_items ADD COLUMN song_key TEXT");
+      if (!itemColumns.has("song_key_minor")) database.exec("ALTER TABLE church_service_items ADD COLUMN song_key_minor INTEGER");
+      if (!itemColumns.has("song_ending_key")) database.exec("ALTER TABLE church_service_items ADD COLUMN song_ending_key TEXT");
+      if (!itemColumns.has("song_ending_minor")) database.exec("ALTER TABLE church_service_items ADD COLUMN song_ending_minor INTEGER");
+      database.pragma("user_version = 12");
     }
   });
 
