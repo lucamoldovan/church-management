@@ -41,8 +41,11 @@ const dateLabel = (value: string | null) => value
   : "Date not set";
 
 function pcoTargetKey(song: ChurchServiceItem | null): string | null {
-  if (!song?.songKey || song.songKeyMinor === null || song.songKeyMinor === undefined) return null;
-  const note = song.songKey.trim().replace(/\\s+/g, "");
+  if (!song?.songKey) return null;
+  const rawKey = song.songKey.trim().replace(/\s+/g, "");
+  const minorSuffix = /m$/i.test(rawKey);
+  const note = minorSuffix ? rawKey.slice(0, -1) : rawKey;
+  if (!minorSuffix && (song.songKeyMinor === null || song.songKeyMinor === undefined)) return null;
   const enharmonic: Record<string, string> = {
     "C#": "C♯", "Db": "C♯", "D♭": "C♯",
     "D#": "D♯", "Eb": "D♯", "E♭": "D♯",
@@ -52,7 +55,7 @@ function pcoTargetKey(song: ChurchServiceItem | null): string | null {
     "Cb": "B", "C♭": "B", "E#": "F", "B#": "C",
   };
   const normalized = enharmonic[note] ?? note.replace("#", "♯");
-  const key = normalized + (song.songKeyMinor ? " Minor" : " Major");
+  const key = normalized + (song.songKeyMinor || minorSuffix ? " Minor" : " Major");
   return MUSIC_KEYS.includes(key) ? key : null;
 }
 
