@@ -451,7 +451,7 @@ export interface MusicPrepJob {
   id: string; action: "protect_master" | "transpose"; status: string;
   sourceKey: string | null; targetKey: string | null; semitones: number | null;
   error: string | null; createdAt: string; updatedAt: string; completedAt: string | null;
-  serviceId: string | null; serviceItemId: string | null; serviceTitle: string | null;
+  serviceId: string | null; serviceItemId: string | null; serviceItemExternalId?: string | null; serviceTitle: string | null;
   songTitle: string | null; assetName: string; hasPreview: boolean;
 }
 export interface MusicPrepStatus {
