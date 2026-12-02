@@ -433,3 +433,58 @@ export interface ShureSlxdStatus {
 export function getShureSlxdStatus(): Promise<ShureSlxdStatus> {
   return request("/api/v1/integrations/shure-slxd/status");
 }
+
+
+export interface MusicPrepDevice {
+  id: string; name: string; platform: string; agentVersion: string;
+  lastSeenAt: string | null; lastIp: string | null; createdAt: string;
+  revokedAt: string | null; status: "online" | "stale" | "offline" | "revoked";
+}
+export interface MusicPrepAsset {
+  id: string; displayName: string; fileSha256: string; sizeBytes: number;
+  durationSeconds: number; sampleRate: number; channels: number;
+  masterReady: boolean; originalKey: string | null; keyConfirmed: boolean;
+  registered: boolean; lastSeenAt: string; deviceId: string; deviceName: string; deviceOnline: boolean;
+}
+export interface MusicPrepJob {
+  id: string; action: "protect_master" | "transpose"; status: string;
+  sourceKey: string | null; targetKey: string | null; semitones: number | null;
+  error: string | null; createdAt: string; updatedAt: string; completedAt: string | null;
+  serviceId: string | null; serviceItemId: string | null; serviceTitle: string | null;
+  songTitle: string | null; assetName: string; hasPreview: boolean;
+}
+export interface MusicPrepStatus {
+  devices: MusicPrepDevice[]; assetCount: number; pendingJobs: number;
+}
+export function getMusicPrepStatus(): Promise<MusicPrepStatus> {
+  return request("/api/v1/music-prep/status");
+}
+export function getMusicPrepAssets(): Promise<{ assets: MusicPrepAsset[] }> {
+  return request("/api/v1/music-prep/assets");
+}
+export function getMusicPrepJobs(): Promise<{ jobs: MusicPrepJob[] }> {
+  return request("/api/v1/music-prep/jobs");
+}
+export function createMusicAgentPairingCode(): Promise<{ code: string; expiresAt: string }> {
+  return request("/api/v1/music-prep/pairing-codes", { method: "POST" });
+}
+export function registerMusicAsset(assetId: string): Promise<{ registered: boolean }> {
+  return request(`/api/v1/music-prep/assets/${encodeURIComponent(assetId)}/register`, { method: "POST" });
+}
+export function setMusicAssetKey(assetId: string, originalKey: string): Promise<{ saved: boolean; originalKey: string; keyConfirmed: boolean }> {
+  return request(`/api/v1/music-prep/assets/${encodeURIComponent(assetId)}/key`, {
+    method: "PUT", body: JSON.stringify({ originalKey }),
+  });
+}
+export function protectMusicAssetMaster(assetId: string): Promise<{ jobId: string; status: string }> {
+  return request(`/api/v1/music-prep/assets/${encodeURIComponent(assetId)}/protect-master`, { method: "POST" });
+}
+export function createMusicTransposeJob(input: { serviceId: string; serviceItemId: string; assetId: string; targetKey: string }): Promise<{ jobId: string; status: string; sourceKey: string; targetKey: string; semitones: number }> {
+  return request("/api/v1/music-prep/jobs", { method: "POST", body: JSON.stringify(input) });
+}
+export function approveMusicTransposeJob(jobId: string): Promise<{ approved: boolean; status: string }> {
+  return request(`/api/v1/music-prep/jobs/${encodeURIComponent(jobId)}/approve`, { method: "POST" });
+}
+export function revokeMusicAgent(deviceId: string): Promise<{ revoked: boolean }> {
+  return request(`/api/v1/music-prep/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST" });
+}
