@@ -27,7 +27,7 @@ for command_name in awk curl tar npm node systemctl realpath install grep sleep 
 done
 [[ -d "$app_root" && -s "$env_file" ]] || { echo "Existing app or .env not found. This is an upgrade script, not a first-install script." >&2; exit 1; }
 [[ -d "$state_root" ]] || { echo "Existing state directory $state_root is missing; refusing to initialize a replacement." >&2; exit 1; }
-[[ -f "$repo_root/package-lock.json" && -f "$repo_root/package.json" ]] || { echo "Run this from a complete repository checkout containing package-lock.json." >&2; exit 1; }
+[[ -f "$repo_root/package.json" ]] || { echo "Repository package.json is missing." >&2; exit 1; }
 [[ -f "$repo_root/deploy/church-operations.service" ]] || { echo "Server systemd unit is missing from this checkout." >&2; exit 1; }
 
 read_env_value() {
@@ -81,7 +81,12 @@ tar --exclude=.git --exclude=node_modules --exclude=dist --exclude=.env -C "$rep
 install -m 0600 "$env_file" "$stage/.env"
 (
   cd "$stage"
-  npm ci --no-fund --no-audit
+  if [[ -f package-lock.json ]]; then
+    npm ci --no-fund --no-audit
+  else
+    echo "No root package-lock.json in this repository; installing from workspace package manifests."
+    npm install --no-fund --no-audit
+  fi
   npm run build
   npm test
 )
