@@ -275,7 +275,7 @@ export function registerMusicPrepRoutes(app: FastifyInstance, options: Options):
     const job = db.prepare("SELECT id FROM music_jobs WHERE id = ? AND claimed_by = ? AND status = 'processing_preview' AND action = 'transpose'").get(request.params.jobId, device.id);
     if (!job) return reply.code(409).send({ error: "This device does not own an active preview job." });
     const audio = request.body as Buffer;
-    if (audio.subarray(0, 3).toString("ascii") !== "ID3" && !(audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0)) return reply.code(415).send({ error: "Uploaded preview does not have an MP3 signature." });
+    if (audio.subarray(0, 3).toString("ascii") !== "ID3" && !(audio[0] === 0xff && (((audio[1] ?? 0) & 0xe0) === 0xe0))) return reply.code(415).send({ error: "Uploaded preview does not have an MP3 signature." });
     const key = request.params.jobId + "-" + randomUUID() + ".mp3";
     const root = previewRoot(previewDirectory);
     writeFileSync(join(root, key), audio, { flag: "wx", mode: 0o600 });
