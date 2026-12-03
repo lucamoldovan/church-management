@@ -88,7 +88,10 @@ export function ChurchPage({ page, role, operatorId }: { page: ChurchPageId; rol
       return;
     }
     let active = true;
+    let workspaceRequestInFlight = false;
     const loadWorkspace = async () => {
+      if (workspaceRequestInFlight) return;
+      workspaceRequestInFlight = true;
       try {
         const [data, live] = await Promise.all([
           getChurchServiceWorkspace(selectedServiceId),
@@ -99,6 +102,8 @@ export function ChurchPage({ page, role, operatorId }: { page: ChurchPageId; rol
         setPropresenter(live);
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : "Could not load the service workspace.");
+      } finally {
+        workspaceRequestInFlight = false;
       }
     };
     void loadWorkspace();
@@ -255,7 +260,7 @@ export function ChurchPage({ page, role, operatorId }: { page: ChurchPageId; rol
                     <span className="service-rundown-number">{String(index + 1).padStart(2, "0")}</span>
                     <div className="service-rundown-copy">
                       <div className="service-rundown-title">{isCurrent && <span className="live-now-pill"><span/> NOW</span>}<strong>{item.title}</strong></div>
-                      <small>{item.itemType}{item.durationSeconds ? ` · ${Math.round(item.durationSeconds / 60)} min` : ""}{item.servicePosition ? ` · ${item.servicePosition}` : ""}</small>
+                      <small>{item.itemType}{item.durationSeconds ? ` · ${Math.round(item.durationSeconds / 60)} min` : ""}{item.servicePosition ? ` · ${item.servicePosition}` : ""}{item.songKey ? ` · Key: ${item.songKey.replace(/m$/i, "")}${item.songKeyMinor === null || item.songKeyMinor === undefined ? (/m$/i.test(item.songKey) ? " Minor" : "") : item.songKeyMinor ? " Minor" : " Major"}` : ""}</small>
                       {item.notes && <p>{item.notes}</p>}
                       {!!item.assignments?.length && <div className="item-assignment-list">Assigned: {item.assignments.map((assignment) => assignment.displayName).filter(Boolean).join(", ")}</div>}
                     </div>

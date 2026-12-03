@@ -2,7 +2,7 @@ name: Casa Painii CI
 
 on:
   push:
-    branches: [local-operations-platform, shure-slxd-integration, kasapini-dashboard-audit, fix/independent-autostart-http]
+    branches: [local-operations-platform, shure-slxd-integration, kasapini-dashboard-audit, fix/independent-autostart-http, feature/music-prep-agent]
   pull_request:
     # Keep the active project branches covered; the current local startup PR
     # targets kasapini-dashboard-audit.
@@ -25,7 +25,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - name: Install dependencies
-        run: npm install --no-fund
+        run: npm ci --no-fund
       - name: Audit dependencies
         run: npm audit --audit-level=moderate
       - name: Build dashboard and API
@@ -69,6 +69,7 @@ jobs:
           bash -n receiver/scripts/veyra-display-setup.sh
           bash -n receiver/scripts/veyra-session-start.sh
           bash -n deploy/enable-server-autostart.sh
+          bash -n deploy/upgrade-in-place.sh
           bash -n receiver/tests/test-autostart.sh
       - name: Lint shell scripts
         run: |
@@ -76,6 +77,7 @@ jobs:
           shellcheck receiver/scripts/veyra-display-setup.sh
           shellcheck receiver/scripts/veyra-session-start.sh
           shellcheck deploy/enable-server-autostart.sh
+          shellcheck deploy/upgrade-in-place.sh
           shellcheck receiver/tests/test-autostart.sh
       - name: Test safe display-mode selection
         run: bash receiver/tests/test-autostart.sh
@@ -93,3 +95,25 @@ jobs:
               receiver/systemd/church-receiver.service > /tmp/systemd-check/veyra.service
           systemd-analyze verify /tmp/systemd-check/church-operations.service
           systemd-analyze verify /tmp/systemd-check/veyra.service
+
+  music-agent-validation:
+    name: Python Music Prep agent validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: music-agent/requirements.txt
+      - name: Check Python and shell syntax
+        run: |
+          python -m py_compile music-agent/agent.py music-agent/audio_engine.py
+          bash -n music-agent/bootstrap.sh
+          bash -n music-agent/install-launch-agent.sh
+      - name: Install audio engine dependencies
+        run: python -m pip install -r music-agent/requirements.txt
+      - name: Import the local agent and audio engine
+        env:
+          PYTHONPATH: music-agent
+        run: python -c "import agent, audio_engine; print('Music Prep agent import passed')"

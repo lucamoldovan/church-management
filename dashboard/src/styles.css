@@ -441,3 +441,39 @@ h1 { margin-bottom: 7px; color: #202329; font: 700 27px/1.2 'Manrope', sans-seri
 .staff-action-button{height:34px;padding:0 10px;font-size:10px;white-space:nowrap}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:900px){.staff-row-actions{width:100%;justify-content:flex-start}}
+
+/* Casa Painii Music Prep */
+.music-prep-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:15px}
+.music-prep-summary>.panel{display:grid;gap:6px;padding:15px 17px}
+.music-prep-summary span{color:#8b929d;font-size:9px;font-weight:750;letter-spacing:.1em}
+.music-prep-summary strong{color:#272b33;font-size:24px;font-variant-numeric:tabular-nums}
+.music-prep-summary small,.music-muted{color:#9298a2;font-size:10px;line-height:1.55}
+.music-connect-panel,.music-assets-panel,.music-job-create,.music-jobs-panel{margin-bottom:15px}
+.music-device-row,.music-asset-row,.music-job-row{display:flex;align-items:center;gap:13px;padding:13px 0;border-bottom:1px solid #eff0f3}
+.music-device-row:last-child,.music-asset-row:last-child,.music-job-row:last-child{border-bottom:0}
+.music-device-row>div:first-child,.music-asset-main,.music-job-copy{display:flex;min-width:0;flex:1;flex-direction:column;gap:5px}
+.music-device-row strong,.music-asset-main strong,.music-job-copy strong{color:#343840;font-size:11px}
+.music-device-row small,.music-asset-main small,.music-job-copy small{color:#9298a2;font-size:9px;overflow-wrap:anywhere}
+.music-pairing-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:15px 0 9px}
+.music-pairing-code{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.music-pairing-code code{padding:8px 12px;border:1px dashed #d8d9ed;border-radius:8px;background:#f7f7ff;color:#4d4fae;font:700 19px ui-monospace,monospace;letter-spacing:3px}
+.music-pairing-code small{color:#9298a2;font-size:9px}
+.music-notice{display:flex;align-items:center;gap:8px;margin:12px 0;padding:11px 13px;border:1px solid #ccebdc;border-radius:8px;background:#eaf7f1;color:#24764f;font-size:11px}
+.music-asset-row{align-items:flex-start}
+.music-asset-state{display:flex;min-width:130px;flex-wrap:wrap;gap:5px}
+.music-asset-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.music-key-control{display:flex;align-items:center;gap:6px}
+.music-key-control select,.music-job-form select{min-width:0;height:36px;padding:0 9px;border:1px solid #e2e5e9;border-radius:7px;background:#fff;color:#30343c;font:inherit;font-size:10px}
+.music-job-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:17px 0 12px}
+.music-job-form label{display:flex;flex-direction:column;gap:6px;color:#727985;font-size:10px;font-weight:650}
+.music-job-form select{width:100%;height:39px;font-size:11px}
+.music-job-create>.button{margin-top:12px}
+.music-job-row{align-items:center;flex-wrap:wrap}
+.music-job-copy{flex:1 1 220px}
+.music-preview-player{width:min(100%,290px);height:34px}
+.music-job-error{color:#b94d4d!important}
+.music-empty{display:flex;min-height:135px;align-items:center;justify-content:center;flex-direction:column;gap:7px;color:#9298a2;text-align:center}
+.music-empty strong{color:#555b66;font-size:11px}
+.music-empty span{max-width:390px;font-size:9px;line-height:1.5}
+@media(max-width:850px){.music-asset-row{flex-wrap:wrap}.music-asset-main{flex-basis:100%}.music-asset-state{flex:1}.music-asset-actions{justify-content:flex-start}}
+@media(max-width:600px){.music-prep-summary{grid-template-columns:1fr}.music-job-form{grid-template-columns:1fr}.music-device-row{align-items:flex-start;flex-wrap:wrap}.music-device-row>div:first-child{flex-basis:100%}.music-key-control{width:100%}.music-key-control select{flex:1}.music-pairing-actions{align-items:flex-start;flex-direction:column}}

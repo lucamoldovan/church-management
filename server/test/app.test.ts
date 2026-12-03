@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,6 +14,7 @@ function createTestApp(databasePath = ":memory:") {
     databasePath,
     setupKey: "test-setup-key",
     pairingSecret: "test-pairing-secret-with-at-least-32-bytes",
+    musicPairingSecret: "test-music-pairing-secret-with-at-least-32-bytes",
   });
 }
 
@@ -737,7 +739,7 @@ test("schema 10 removes previously cached Planning Center profile fields", () =>
     legacy.pragma("user_version = 9");
     legacy.close();
 
-    const migrated = openDatabase(databasePath);
+    const migrated = openDatabase(databasePath, { allowEmptyDatabase: true });
     try {
       const person = migrated.prepare("SELECT display_name, photo_url, raw_json FROM service_people WHERE id = ?")
         .get("person-local") as { display_name: string; photo_url: string | null; raw_json: string };
@@ -1446,5 +1448,314 @@ test("ProPresenter does not guess when a song title is duplicated in the rundown
     if (originalSecret === undefined) delete process.env.PLANNING_CENTER_SECRET;
     else process.env.PLANNING_CENTER_SECRET = originalSecret;
     await app.close();
+  }
+});
+
+
+test("Music Prep pairing issues a one-time credential and authenticates the local agent", async () => {
+  const app = createTestApp();
+  try {
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/setup",
+      payload: { setupKey: "test-setup-key", username: "admin", password: "a-very-long-test-password" },
+    });
+    assert.equal(setup.statusCode, 201);
+    const cookie = String(setup.headers["set-cookie"]).split(";")[0];
+    const headers = { cookie };
+
+    const pairing = await app.inject({ method: "POST", url: "/api/v1/music-prep/pairing-codes", headers });
+    assert.equal(pairing.statusCode, 201);
+    const code = pairing.json().code as string;
+    assert.match(code, /^\d{12}$/);
+
+    const paired = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/pair",
+      payload: { code, deviceName: "ProPresenter Mac mini", platform: "macOS", version: "test" },
+    });
+    assert.equal(paired.statusCode, 201);
+    const credential = paired.json();
+    assert.equal(typeof credential.deviceToken, "string");
+
+    const reused = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/pair",
+      payload: { code, deviceName: "Second attempt" },
+    });
+    assert.equal(reused.statusCode, 403);
+
+    const heartbeat = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/heartbeat",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: { version: "test" },
+    });
+    assert.equal(heartbeat.statusCode, 200);
+
+    const synced = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/assets/sync",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: { assets: [{
+        agentAssetId: "a".repeat(20),
+        displayName: "intro sound.mp3",
+        fileSha256: "b".repeat(64),
+        sizeBytes: 12000,
+        durationSeconds: 30,
+        sampleRate: 44100,
+        channels: 2,
+        masterReady: false,
+      }] },
+    });
+    assert.equal(synced.statusCode, 200);
+
+    const listed = await app.inject({ method: "GET", url: "/api/v1/music-prep/assets", headers });
+    assert.equal(listed.statusCode, 200);
+    assert.equal(listed.json().assets.length, 1);
+    assert.equal(listed.json().assets[0].displayName, "intro sound.mp3");
+    assert.equal(listed.json().assets[0].registered, false);
+
+    const registered = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-prep/assets/" + listed.json().assets[0].id + "/register",
+      headers,
+    });
+    assert.equal(registered.statusCode, 200);
+    const protectedMaster = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-prep/assets/" + listed.json().assets[0].id + "/protect-master",
+      headers,
+    });
+    assert.equal(protectedMaster.statusCode, 201);
+
+    const claimed = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/jobs/claim",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: {},
+    });
+    assert.equal(claimed.statusCode, 200);
+    assert.equal(claimed.json().job.phase, "protect_master");
+
+    const completed = await app.inject({
+      method: "POST",
+      url: "/api/v1/music-agent/jobs/" + protectedMaster.json().jobId + "/complete",
+      headers: { authorization: "Bearer " + credential.deviceToken },
+      payload: {},
+    });
+    assert.equal(completed.statusCode, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+
+test("Planning Center sync rejects a concurrent second sync request", async () => {
+  const previousAppId = process.env.PLANNING_CENTER_APP_ID;
+  const previousSecret = process.env.PLANNING_CENTER_SECRET;
+  const originalFetch = globalThis.fetch;
+  process.env.PLANNING_CENTER_APP_ID = "test-app-id";
+  process.env.PLANNING_CENTER_SECRET = "test-app-secret";
+  let releaseFetch!: () => void;
+  let markStarted!: () => void;
+  const fetchGate = new Promise<void>((resolve) => { releaseFetch = resolve; });
+  const firstFetchStarted = new Promise<void>((resolve) => { markStarted = resolve; });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/people/v2/people?")) {
+      markStarted();
+      await fetchGate;
+      return new Response(JSON.stringify({ data: [], links: {} }), { status: 200 });
+    }
+    if (url.includes("/services/v2/service_types?")) {
+      return new Response(JSON.stringify({ data: [], links: {} }), { status: 200 });
+    }
+    throw new Error("Unexpected mocked Planning Center request: " + url);
+  }) as typeof fetch;
+
+  const app = createTestApp();
+  try {
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/setup",
+      payload: { setupKey: "test-setup-key", username: "admin", password: "a-very-long-test-password" },
+    });
+    const headers = { cookie: String(setup.headers["set-cookie"]).split(";")[0] };
+    const firstRequest = app.inject({ method: "POST", url: "/api/v1/integrations/planning-center/sync", headers });
+    await firstFetchStarted;
+    const secondResponse = await app.inject({ method: "POST", url: "/api/v1/integrations/planning-center/sync", headers });
+    assert.equal(secondResponse.statusCode, 409);
+    releaseFetch();
+    const firstResponse = await firstRequest;
+    assert.equal(firstResponse.statusCode, 200);
+  } finally {
+    releaseFetch();
+    await app.close();
+    globalThis.fetch = originalFetch;
+    if (previousAppId === undefined) delete process.env.PLANNING_CENTER_APP_ID;
+    else process.env.PLANNING_CENTER_APP_ID = previousAppId;
+    if (previousSecret === undefined) delete process.env.PLANNING_CENTER_SECRET;
+    else process.env.PLANNING_CENTER_SECRET = previousSecret;
+  }
+});
+
+
+test("Planning Center service sync imports the selected arrangement key for Music Prep", async () => {
+  const previousAppId = process.env.PLANNING_CENTER_APP_ID;
+  const previousSecret = process.env.PLANNING_CENTER_SECRET;
+  const originalFetch = globalThis.fetch;
+  process.env.PLANNING_CENTER_APP_ID = "test-app-id";
+  process.env.PLANNING_CENTER_SECRET = "test-app-secret";
+  const empty = { data: [], included: [], links: {} };
+  const responses: Array<[string, unknown]> = [
+    ["/people/v2/people?", empty],
+    ["/services/v2/service_types?per_page=100", { data: [{ type: "ServiceType", id: "type-1", attributes: { name: "Sunday Service" } }], links: {} }],
+    ["/service_types/type-1/teams?", empty],
+    ["/service_types/type-1/plans?", { data: [{ type: "Plan", id: "plan-1", attributes: { series_title: "Sunday Gathering", sort_date: "2026-12-06T09:00:00+02:00" } }], links: {} }],
+    ["/plans/plan-1/items?", {
+      data: [{
+        type: "Item", id: "item-1",
+        attributes: { title: "First Song", item_type: "song", sequence: 1, length: 300 },
+        relationships: {
+          song: { data: { type: "Song", id: "song-1" } },
+          arrangement: { data: { type: "Arrangement", id: "arrangement-1" } },
+          key: { data: { type: "Key", id: "key-1" } },
+        },
+      }, {
+        type: "Item", id: "item-2",
+        attributes: { title: "Second Song", item_type: "song", sequence: 2, length: 240 },
+        relationships: {
+          song: { data: { type: "Song", id: "song-2" } },
+          arrangement: { data: { type: "Arrangement", id: "arrangement-2" } },
+          key: { data: { type: "Key", id: "key-2" } },
+        },
+      }],
+      included: [
+        { type: "Key", id: "key-1", attributes: { starting_key: "D", starting_minor: false, ending_key: "D", ending_minor: false } },
+        { type: "Key", id: "key-2", attributes: { starting_key: "Bbm", starting_minor: true, ending_key: "C", ending_minor: false } },
+      ],
+      links: {},
+    }],
+    ["/plans/plan-1/team_members?", empty],
+    ["/plans/plan-1/plan_times?", empty],
+    ["/plans/plan-1/signup_teams?", empty],
+    ["/items/item-1/item_assignments?", empty],
+    ["/items/item-2/item_assignments?", empty],
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const match = responses.find(([suffix]) => url.includes(suffix));
+    if (!match) throw new Error("Unexpected mocked Planning Center request: " + url);
+    return new Response(JSON.stringify(match[1]), { status: 200 });
+  }) as typeof fetch;
+
+  const app = createTestApp();
+  try {
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/setup",
+      payload: { setupKey: "test-setup-key", username: "admin", password: "a-very-long-test-password" },
+    });
+    const headers = { cookie: String(setup.headers["set-cookie"]).split(";")[0] };
+    const sync = await app.inject({ method: "POST", url: "/api/v1/integrations/planning-center/sync", headers });
+    assert.equal(sync.statusCode, 200);
+    const services = await app.inject({ method: "GET", url: "/api/v1/church/services", headers });
+    const serviceId = services.json().services[0].id as string;
+    const workspace = await app.inject({ method: "GET", url: "/api/v1/church/services/" + serviceId + "/workspace", headers });
+    assert.equal(workspace.statusCode, 200);
+    assert.equal(workspace.json().items[0].title, "First Song");
+    assert.equal(workspace.json().items[0].songKey, "D");
+    assert.equal(workspace.json().items[0].songKeyMinor, 0);
+    assert.equal(workspace.json().items[1].songKey, "Bbm");
+    assert.equal(workspace.json().items[1].songKeyMinor, 1);
+  } finally {
+    await app.close();
+    globalThis.fetch = originalFetch;
+    if (previousAppId === undefined) delete process.env.PLANNING_CENTER_APP_ID;
+    else process.env.PLANNING_CENTER_APP_ID = previousAppId;
+    if (previousSecret === undefined) delete process.env.PLANNING_CENTER_SECRET;
+    else process.env.PLANNING_CENTER_SECRET = previousSecret;
+  }
+});
+
+
+test("schema 10 production data migrates in place to schema 14 without losing existing records", () => {
+  const directory = mkdtempSync(join(tmpdir(), "casa-painii-schema10-"));
+  const databasePath = join(directory, "church-operations.sqlite");
+  const fixture = new Database(databasePath);
+  try {
+    fixture.pragma("foreign_keys = ON");
+    fixture.exec(`
+      CREATE TABLE operators (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, operator_id TEXT NOT NULL REFERENCES operators(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE pairing_codes (id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL REFERENCES operators(id) ON DELETE CASCADE, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE church_services (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE church_service_items (id TEXT PRIMARY KEY, service_id TEXT NOT NULL REFERENCES church_services(id) ON DELETE CASCADE, title TEXT NOT NULL, item_type TEXT NOT NULL, external_id TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, device_token_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL, software_version TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE media_assets (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, storage_key TEXT NOT NULL UNIQUE, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE playlist_items (id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL REFERENCES playlists(id), media_id TEXT NOT NULL REFERENCES media_assets(id), position INTEGER NOT NULL, duration_seconds INTEGER NOT NULL, UNIQUE(playlist_id, position));
+      INSERT INTO operators VALUES ('operator-1', 'admin', 'existing-password-hash', '2026-01-01T00:00:00Z');
+      INSERT INTO sessions VALUES ('session-1', 'operator-1', 'existing-session-hash', '2099-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO pairing_codes VALUES ('pair-1', 'existing-pairing-hash', 'operator-1', '2099-01-01T00:00:00Z', NULL, '2026-01-01T00:00:00Z');
+      INSERT INTO church_services VALUES ('service-1', 'Existing Sunday Service', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO church_service_items VALUES ('item-1', 'service-1', 'Existing Song', 'song', 'plan-1:item-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO devices VALUES ('receiver-1', 'Main Display', 'existing-device-token-hash', 'linux', '1.0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO media_assets VALUES ('media-1', 'Welcome Loop', 'welcome.mp4', 'video/mp4', 100, 'existing-media-hash', '2026-01-01T00:00:00Z');
+      INSERT INTO playlists VALUES ('playlist-1', 'Welcome Playlist', '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO playlist_items VALUES ('playlist-item-1', 'playlist-1', 'media-1', 0, 30);
+    `);
+    fixture.pragma("user_version = 10");
+  } finally {
+    fixture.close();
+  }
+
+  const migrated = openDatabase(databasePath);
+  try {
+    assert.equal(migrated.pragma("user_version", { simple: true }), 14);
+    assert.equal((migrated.prepare("SELECT password_hash FROM operators WHERE id = 'operator-1'").get() as { password_hash: string }).password_hash, "existing-password-hash");
+    assert.equal((migrated.prepare("SELECT token_hash FROM sessions WHERE id = 'session-1'").get() as { token_hash: string }).token_hash, "existing-session-hash");
+    assert.equal((migrated.prepare("SELECT code_hash FROM pairing_codes WHERE id = 'pair-1'").get() as { code_hash: string }).code_hash, "existing-pairing-hash");
+    assert.equal((migrated.prepare("SELECT title FROM church_services WHERE id = 'service-1'").get() as { title: string }).title, "Existing Sunday Service");
+    assert.equal((migrated.prepare("SELECT external_id FROM church_service_items WHERE id = 'item-1'").get() as { external_id: string }).external_id, "plan-1:item-1");
+    assert.equal((migrated.prepare("SELECT name FROM devices WHERE id = 'receiver-1'").get() as { name: string }).name, "Main Display");
+    assert.equal((migrated.prepare("SELECT display_name FROM media_assets WHERE id = 'media-1'").get() as { display_name: string }).display_name, "Welcome Loop");
+    assert.equal((migrated.prepare("SELECT name FROM playlists WHERE id = 'playlist-1'").get() as { name: string }).name, "Welcome Playlist");
+    assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM playlist_items").get() as { count: number }).count, 1);
+    const itemColumns = new Set((migrated.pragma("table_info(church_service_items)") as Array<{ name: string }>).map((column) => column.name));
+    assert.ok(itemColumns.has("song_key"));
+    assert.ok(itemColumns.has("song_ending_minor"));
+    const jobColumns = new Set((migrated.pragma("table_info(music_jobs)") as Array<{ name: string }>).map((column) => column.name));
+    assert.ok(jobColumns.has("service_item_external_id"));
+    assert.ok(jobColumns.has("song_title"));
+    assert.equal((migrated.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check, "ok");
+  } finally {
+    migrated.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("production refuses to create a missing or empty database unless first-install mode is explicit", () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDatabasePath = process.env.VEYRA_DATABASE_PATH;
+  const previousAllowEmpty = process.env.VEYRA_ALLOW_EMPTY_DATABASE;
+  const directory = mkdtempSync(join(tmpdir(), "casa-painii-prod-db-"));
+  const missingPath = join(directory, "missing.sqlite");
+  const emptyPath = join(directory, "empty.sqlite");
+  try {
+    process.env.NODE_ENV = "production";
+    process.env.VEYRA_ALLOW_EMPTY_DATABASE = "false";
+    process.env.VEYRA_DATABASE_PATH = missingPath;
+    assert.throws(() => openDatabase(missingPath), /refusing to create an empty database/);
+    assert.equal(existsSync(missingPath), false);
+    writeFileSync(emptyPath, "");
+    process.env.VEYRA_DATABASE_PATH = emptyPath;
+    assert.throws(() => openDatabase(emptyPath), /empty or is not a regular file/);
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDatabasePath === undefined) delete process.env.VEYRA_DATABASE_PATH; else process.env.VEYRA_DATABASE_PATH = previousDatabasePath;
+    if (previousAllowEmpty === undefined) delete process.env.VEYRA_ALLOW_EMPTY_DATABASE; else process.env.VEYRA_ALLOW_EMPTY_DATABASE = previousAllowEmpty;
+    rmSync(directory, { recursive: true, force: true });
   }
 });

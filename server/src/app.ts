@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { openDatabase, type VeyraDatabase } from "./database.js";
 import { createSession, hashPassword, SESSION_COOKIE, SESSION_TTL, hashSessionToken, verifyPassword } from "./security.js";
 import type { ShureSlxdMonitor } from "./shure-slxd.js";
+import { registerMusicPrepRoutes } from "./music-prep.js";
 
 interface BuildAppOptions {
   databasePath?: string;
@@ -15,6 +16,7 @@ interface BuildAppOptions {
   setupKey?: string;
   pairingSecretPath?: string;
   pairingSecret?: string;
+  musicPairingSecret?: string;
   mediaDirectory?: string;
   dashboardDirectory?: string;
   https?: { key: Buffer; cert: Buffer; minVersion: "TLSv1.2" };
@@ -151,6 +153,31 @@ function ensurePrivateDirectory(path: string): void {
   chmodSync(absolutePath, 0o700);
 }
 
+function readMusicPairingSecret(options: BuildAppOptions): Buffer {
+  if (options.musicPairingSecret) {
+    const secret = Buffer.from(options.musicPairingSecret, "utf8");
+    if (secret.length < 32) throw new Error("Casa Painii Music Prep pairing secret must be at least 32 bytes");
+    return secret;
+  }
+
+  const databasePath = resolve(process.env.VEYRA_DATABASE_PATH ?? "data/veyra.sqlite");
+  const secretPath = resolve(process.env.MUSIC_PAIRING_SECRET_PATH ?? join(dirname(databasePath), "music-pairing-secret"));
+  mkdirSync(dirname(secretPath), { recursive: true, mode: 0o700 });
+
+  if (existsSync(secretPath)) {
+    const fileInfo = lstatSync(secretPath);
+    if (!fileInfo.isFile() || fileInfo.isSymbolicLink()) throw new Error("Casa Painii Music Prep pairing secret path must be a regular file");
+    chmodSync(secretPath, 0o600);
+    const value = readFileSync(secretPath, "utf8").trim();
+    if (!/^[a-f0-9]{64}$/i.test(value)) throw new Error("Casa Painii Music Prep pairing secret file is invalid; restore it from backup or remove it to rotate pairing verification");
+    return Buffer.from(value, "hex");
+  }
+
+  const secret = randomBytes(32);
+  writeFileSync(secretPath, secret.toString("hex") + "\n", { mode: 0o600, flag: "wx" });
+  return secret;
+}
+
 function hashPairingCode(code: string, secret: Buffer): string {
   return createHmac("sha256", secret).update(code).digest("hex");
 }
@@ -203,9 +230,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const database = openDatabase(options.databasePath);
   let setup: ReturnType<typeof readSetupKey>;
   let pairingSecret: Buffer;
+  let musicPairingSecret: Buffer;
   try {
     setup = readSetupKey(database, options);
     pairingSecret = readPairingSecret(options);
+    musicPairingSecret = readMusicPairingSecret(options);
   } catch (error) {
     database.close();
     throw error;
@@ -1165,6 +1194,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     return operator;
   };
 
+  registerMusicPrepRoutes(app, {
+    database,
+    pairingSecret: musicPairingSecret,
+    hashToken: hashSessionToken,
+    requireOperator,
+    requireAdmin,
+    requireProductionOperator,
+  });
+
   app.get("/api/v1/church/overview", async (request, reply) => {
     if (!requireOperator(request, reply)) return;
     const staff = database.prepare("SELECT COUNT(*) AS count FROM operators WHERE active = 1").get() as { count: number };
@@ -1269,10 +1307,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (!requireOperator(request, reply)) return;
     const service = database.prepare("SELECT id, title, starts_at AS startsAt, ends_at AS endsAt, status, location, notes, source, external_id AS externalId, service_type_name AS serviceTypeName FROM church_services WHERE id = ? AND source = 'planning_center'").get(request.params.serviceId);
     if (!service) return reply.code(404).send({ error: "Service not found" });
-    const items = database.prepare("SELECT id, position, title, item_type AS itemType, duration_seconds AS durationSeconds, assigned_to AS assignedTo, notes, song_external_id AS songExternalId, arrangement_external_id AS arrangementExternalId, service_position AS servicePosition FROM church_service_items WHERE service_id = ? ORDER BY position ASC, title COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
+    const items = database.prepare("SELECT id, position, title, item_type AS itemType, duration_seconds AS durationSeconds, assigned_to AS assignedTo, notes, song_external_id AS songExternalId, arrangement_external_id AS arrangementExternalId, service_position AS servicePosition, song_key AS songKey, song_key_minor AS songKeyMinor, song_ending_key AS songEndingKey, song_ending_minor AS songEndingMinor FROM church_service_items WHERE service_id = ? ORDER BY position ASC, title COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
     const itemAssignments = database.prepare("SELECT ia.id, ia.item_id AS itemId, ia.assignable_type AS assignableType, ia.assignable_external_id AS assignableExternalId, COALESCE(p.display_name, pos.name, ia.display_name) AS displayName FROM service_item_assignments ia LEFT JOIN service_people p ON p.id = ia.person_id LEFT JOIN service_positions pos ON pos.id = ia.position_id JOIN church_service_items i ON i.id = ia.item_id WHERE i.service_id = ? ORDER BY displayName COLLATE NOCASE").all(request.params.serviceId);
     const teams = database.prepare("SELECT t.id, t.external_id AS externalId, t.name, t.sequence FROM service_plan_teams pt JOIN service_teams t ON t.id = pt.team_id WHERE pt.service_id = ? ORDER BY pt.position, t.sequence, t.name COLLATE NOCASE").all(request.params.serviceId) as Array<Record<string, unknown>>;
-    const teamLeaders = database.prepare("SELECT tl.team_id AS teamId, p.display_name AS personName FROM service_team_leaders tl JOIN service_people p ON p.id = tl.person_id ORDER BY p.display_name COLLATE NOCASE").all() as Array<{ teamId: string; personName: string }>;
+    const teamLeaders = database.prepare("SELECT tl.team_id AS teamId, p.display_name AS personName FROM service_team_leaders tl JOIN service_people p ON p.id = tl.person_id WHERE tl.team_id IN (SELECT team_id FROM service_plan_teams WHERE service_id = ?) ORDER BY p.display_name COLLATE NOCASE").all(request.params.serviceId) as Array<{ teamId: string; personName: string }>;
     const assignments = database.prepare("SELECT a.id, a.person_id AS personId, p.display_name AS personName, a.team_id AS teamId, t.name AS teamName, a.position_id AS positionId, COALESCE(pos.name, a.position_name) AS positionName, a.status, a.notes, (SELECT group_concat(pt.name, ', ') FROM service_assignment_times sat JOIN service_plan_times pt ON pt.id = sat.plan_time_id WHERE sat.assignment_id = a.id) AS serviceTimes FROM service_plan_assignments a JOIN service_people p ON p.id = a.person_id LEFT JOIN service_teams t ON t.id = a.team_id LEFT JOIN service_positions pos ON pos.id = a.position_id WHERE a.service_id = ? ORDER BY t.sequence, t.name COLLATE NOCASE, COALESCE(pos.sequence, 9999), positionName COLLATE NOCASE, p.display_name COLLATE NOCASE").all(request.params.serviceId);
     const times = database.prepare("SELECT id, external_id AS externalId, name, starts_at AS startsAt, ends_at AS endsAt, time_type AS timeType FROM service_plan_times WHERE service_id = ? ORDER BY starts_at, name").all(request.params.serviceId);
     const live = database.prepare("SELECT matched_item_id AS matchedItemId, match_method AS matchMethod, presentation_name AS presentationName, current_slide_text AS currentSlideText, current_slide_uuid AS currentSlideUuid, connected, observed_at AS observedAt, stale_at AS staleAt, message FROM service_live_state WHERE service_id = ?").get(request.params.serviceId) ?? null;
@@ -1527,11 +1565,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }
   });
 
+  let planningCenterSyncInProgress = false;
+
   app.post("/api/v1/integrations/planning-center/sync", async (request, reply) => {
     if (!requireAdmin(request, reply)) return;
     const appId = process.env.PLANNING_CENTER_APP_ID?.trim();
     const secret = process.env.PLANNING_CENTER_SECRET?.trim();
     if (!appId || !secret) return reply.code(409).send({ error: "Configure Planning Center credentials on the local server first" });
+    if (planningCenterSyncInProgress) return reply.code(409).send({ error: "A Planning Center sync is already running. Wait for it to finish." });
+    planningCenterSyncInProgress = true;
     const headers = {
       Authorization: "Basic " + Buffer.from(appId + ":" + secret).toString("base64"),
       Accept: "application/json",
@@ -1691,7 +1733,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         for (const plan of plansResult.data) {
           const planPath = "/service_types/" + encodeURIComponent(typeId) + "/plans/" + encodeURIComponent(plan.id);
           const [itemsResult, peopleResult, timesResult, signupTeamsResult] = await Promise.all([
-            fetchAll(apiBase + planPath + "/items?include=song,arrangement&per_page=100"),
+            fetchAll(apiBase + planPath + "/items?include=song,arrangement,key&per_page=100"),
             fetchAll(apiBase + planPath + "/team_members?include=person,team&per_page=100"),
             fetchAll(apiBase + planPath + "/plan_times?per_page=100"),
             fetchAll(apiBase + planPath + "/signup_teams?per_page=100"),
@@ -1799,12 +1841,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               const songRef = relationship(item, "song");
               const arrangementRef = relationship(item, "arrangement");
               const itemId = randomUUID();
-              database.prepare("INSERT INTO church_service_items (id, service_id, position, title, item_type, duration_seconds, notes, external_id, song_external_id, arrangement_external_id, service_position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+              const keyRef = relationship(item, "key");
+              const keyResource = keyRef ? planIncluded.get("Key:" + keyRef.id) : undefined;
+              const keyAttributes = keyResource?.attributes ?? {};
+              const startingKey = typeof keyAttributes.starting_key === "string" ? keyAttributes.starting_key.slice(0, 8) : null;
+              const startingMinor = typeof keyAttributes.starting_minor === "boolean" ? (keyAttributes.starting_minor ? 1 : 0) : null;
+              const endingKey = typeof keyAttributes.ending_key === "string" ? keyAttributes.ending_key.slice(0, 8) : null;
+              const endingMinor = typeof keyAttributes.ending_minor === "boolean" ? (keyAttributes.ending_minor ? 1 : 0) : null;
+              database.prepare("INSERT INTO church_service_items (id, service_id, position, title, item_type, duration_seconds, notes, external_id, song_external_id, arrangement_external_id, service_position, song_key, song_key_minor, song_ending_key, song_ending_minor, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .run(itemId, localServiceId, position, itemTitle, itemType,
                   typeof ia.length === "number" ? ia.length : null,
                   typeof ia.description === "string" ? ia.description.slice(0, 4000) : null,
                   plan.id + ":" + item.id, songRef?.id ?? null, arrangementRef?.id ?? null,
-                  typeof ia.service_position === "string" ? ia.service_position : null, now(), now());
+                  typeof ia.service_position === "string" ? ia.service_position : null,
+                  startingKey, startingMinor, endingKey, endingMinor, now(), now());
               insertedItems.set(item.id, itemId);
               itemsImported++;
             }
@@ -1856,6 +1906,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     } catch (error) {
       request.log.error({ err: error }, "Planning Center sync failed");
       return reply.code(502).send({ error: error instanceof Error ? error.message : "Planning Center sync failed" });
+    } finally {
+      planningCenterSyncInProgress = false;
     }
   });
 
